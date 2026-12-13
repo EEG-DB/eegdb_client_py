@@ -221,6 +221,18 @@ psd = client.query_psd("STUDY_ID", channels=[0, 1], idx_start=0, idx_end=4096)
 
 ```
 
+### 批量读取 / Batch reads
+
+`read_channels_by_index` 通过一次 HTTP 请求读取多个通道，返回按请求顺序排列的字典。每个通道保留自己的数组长度，INT24 用 NumPy 的 `int32` 表示。需要单位、样本数或参考信息时使用 `query_channels`。索引区间左闭右开，采样率不同时相同索引不代表相同时间。
+
+`read_channels_by_index` uses one HTTP request and returns a dictionary in request order. Arrays keep their individual lengths. NumPy represents INT24 samples as `int32`. Use `query_channels` for units, counts and reference metadata. The half-open sample range can represent different times at different sample rates.
+
+```python
+arrays = client.read_channels_by_index("STUDY_ID", [1, 0, 2], idx_start=0, idx_end=4096)
+for channel_id, samples in arrays.items():
+    print(channel_id, samples.dtype, samples.shape)
+```
+
 `replace_events(study_id, events)` 需要写权限，会替换整个事件表，空列表会清空全部事件。编辑时先不带过滤条件读取完整事件表，再提交修改后的完整列表。尝试替换功能时使用测试 Study。`submit_job` 和 `get_job` 需要全局管理员账户。
 
 `replace_events(study_id, events)` requires write access and replaces the entire event table. An empty list clears it. To edit events, fetch the full event table without filters, apply the changes, and submit the complete list. Use a test Study when trying a replacement. `submit_job` and `get_job` require a global administrator account.

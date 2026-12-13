@@ -13,6 +13,7 @@ import pytest
 from eegdb_client.download.fetcher import download_study
 from eegdb_client.download.writers.fif_writer import write_fif_from_study
 from eegdb_client.models import DT_FLOAT64
+from eegdb_client.query_client import EEGDBQueryClient
 from eegdb_client.readers.fif_reader import read_fif
 from eegdb_client.transport.storage_client import EEGDBStorageClient
 from eegdb_client.transport.tcp_client import EEGDBTCPClient
@@ -121,6 +122,14 @@ def test_meg_transfer(meg_fif, tmp_path, backend):
                     signal = json.load(response)
                 assert signal["unit"] == "T/m"
                 assert signal["sample_count"] == 4
+                query = EEGDBQueryClient(f"https://127.0.0.1:{http_port}", tls_verify=False)
+                batch = query.read_channels_by_index(study_id, [1, 0, 2], idx_end=4)
+                assert list(batch) == [1, 0, 2]
+                assert batch[1].dtype == np.float64
+                np.testing.assert_array_equal(batch[1], signal["samples"])
+                for channel_id in (0, 2):
+                    single = query.query_channel(study_id, channel_id, idx_end=4)
+                    np.testing.assert_array_equal(batch[channel_id], single["samples"])
             matches = client.search_studies({"acquisition_modality": "meg"})
             assert study_id in [study["study_id"] for study in matches]
             assert any(

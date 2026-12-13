@@ -8,6 +8,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+import numpy as np
+
 
 class EEGDBQueryClient:
     """Small notebook-friendly HTTP client for EEGDB read/query APIs."""
@@ -116,6 +118,53 @@ class EEGDBQueryClient:
                 "reference": list(references),
             },
         )
+
+    def read_channels_by_index(
+        self,
+        study_id: str,
+        channel_ids: Iterable[int],
+        *,
+        idx_start: int = 0,
+        idx_end: Optional[int] = None,
+        physical: bool = False,
+        references: Iterable[int] = (),
+    ) -> dict[int, np.ndarray]:
+        """Read a shared [idx_start, idx_end) in one HTTP request.
+
+        Each array keeps its channel's returned length and sample type. INT24
+        uses int32. A shared index span may cover different times at different
+        rates. Use query_channels for units and other response metadata.
+        """
+        ids = list(channel_ids)
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError("provide at least one channel ID without duplicates")
+        if idx_start < 0 or (idx_end is not None and idx_end <= idx_start):
+            raise ValueError("expected 0 <= idx_start < idx_end")
+        response = self.query_channels(
+            study_id, ids, idx_start=idx_start, idx_end=idx_end,
+            physical=physical, references=references,
+        )
+        channels = response["channels"]
+        if not channels:
+            return {}
+        dtypes = {
+            "int16": np.int16, "int24": np.int32, "int64": np.int64,
+            "float32": np.float32, "float64": np.float64,
+            "physical": np.float64, "rereferenced": np.float64,
+        }
+        arrays = {}
+        for channel in channels:
+            channel_id = int(channel["channel_id"])
+            dtype = dtypes.get(channel["data_type"])
+            if dtype is None or channel_id in arrays:
+                raise ValueError(f"invalid batch response for channel {channel_id}")
+            values = np.asarray(channel["samples"], dtype=dtype)
+            if values.shape != (channel["sample_count"],):
+                raise ValueError(f"unexpected sample count for channel {channel_id}")
+            arrays[channel_id] = values
+        if arrays.keys() != set(ids):
+            raise ValueError("response channel IDs differ from requested IDs")
+        return {channel_id: arrays[channel_id] for channel_id in ids}
 
     def query_channel_arrow(
         self,

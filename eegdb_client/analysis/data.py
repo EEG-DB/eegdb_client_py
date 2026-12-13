@@ -84,6 +84,8 @@ def iter_signal_chunks(
     if end < start:
         raise ValueError("end must be greater than or equal to start")
 
+    # A generator of reference IDs must survive every batch.
+    references = tuple(references)
     for chunk_start in range(start, end, chunk_samples):
         chunk_end = min(end, chunk_start + chunk_samples)
         response = client.query_channels(

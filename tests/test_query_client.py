@@ -270,3 +270,50 @@ def test_query_client_refuses_password_login_over_plain_http():
         assert "HTTPS" in str(exc)
     else:
         raise AssertionError("expected plain HTTP login to be rejected")
+
+
+def test_batch_read_preserves_types_order_and_lengths(monkeypatch):
+    import numpy as np
+    from urllib.parse import parse_qs, urlsplit
+
+    calls = []
+
+    def fake_urlopen(req, timeout):
+        calls.append(req)
+        return FakeResponse({"channels": [
+            {"channel_id": 3, "data_type": "int64", "sample_count": 1, "samples": [2**60 + 1]},
+            {"channel_id": 4, "data_type": "float32", "sample_count": 0, "samples": []},
+            {"channel_id": 2, "data_type": "int24", "sample_count": 2, "samples": [-8388608, 8388607]},
+        ]})
+
+    monkeypatch.setattr("eegdb_client.query_client.urlopen", fake_urlopen)
+    client = EEGDBQueryClient("http://localhost:8080", database="lab")
+    result = client.read_channels_by_index("s1", iter([2, 3, 4]), idx_start=7, idx_end=9)
+    assert len(calls) == 1
+    url = urlsplit(calls[0].full_url)
+    assert url.path == "/api/v1/databases/lab/studies/s1/channels/data"
+    assert parse_qs(url.query) == {
+        "ids": ["2,3,4"], "idx_start": ["7"], "idx_end": ["9"], "physical": ["false"],
+    }
+    assert list(result) == [2, 3, 4]
+    assert result[2].dtype == np.int32
+    assert result[2].tolist() == [-8388608, 8388607]
+    assert result[3].dtype == np.int64
+    assert result[3].tolist() == [2**60 + 1]
+    assert result[4].dtype == np.float32 and result[4].size == 0
+
+
+def test_batch_read_rejects_invalid_inputs_and_truncated_reply(monkeypatch):
+    import pytest
+
+    client = EEGDBQueryClient("http://localhost:8080")
+    for ids in ([], [1, 1]):
+        with pytest.raises(ValueError):
+            client.read_channels_by_index("s", ids)
+    with pytest.raises(ValueError):
+        client.read_channels_by_index("s", [1], idx_start=8, idx_end=8)
+    monkeypatch.setattr(client, "query_channels", lambda *args, **kwargs: {
+        "channels": [{"channel_id": 1, "data_type": "int16", "sample_count": 2, "samples": [1]}]
+    })
+    with pytest.raises(ValueError, match="sample count"):
+        client.read_channels_by_index("s", [1])

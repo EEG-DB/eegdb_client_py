@@ -54,3 +54,15 @@ def test_trials_container_converts_to_dataframe():
 
     assert len(trials) == 1
     assert trials.to_pandas().loc[0, "trial_id"] == "t1"
+
+
+def test_chunk_reference_generator_is_reused():
+    seen = []
+
+    class ReferencedClient(ChunkClient):
+        def query_channels(self, *args, references, **kwargs):
+            seen.append(list(references))
+            return super().query_channels(*args, references=references, **kwargs)
+
+    list(iter_signal_chunks(ReferencedClient(), "s", [0, 1], references=iter([2, 3]), chunk_samples=2))
+    assert seen == [[2, 3]] * 3
