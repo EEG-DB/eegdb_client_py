@@ -96,6 +96,7 @@ class MainWindow(FluentWindow):
 
     def start_worker(self, worker: Worker) -> None:
         self._worker = worker
+        worker.finished.connect(self._sync_pages)
         worker.start()
 
     def handle_tcp_failure(self, title: str, message: str) -> None:
