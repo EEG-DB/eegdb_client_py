@@ -39,3 +39,22 @@ def test_edf_annotation_origin_and_digital_samples(tmp_path):
     assert (event.code, event.onset, event.duration) == ("S1", recorder.origin + 200000, 100000)
     with pyedflib.EdfReader(path) as reader:
         assert reader.signals_in_file == 1
+
+
+def test_fif_calibrates_adc_and_preserves_stimulus(tmp_path):
+    import mne
+    import pytest
+    from eegdb_client.download.writers.fif_writer import write_fif_from_study
+    from eegdb_client.models import ChannelDef
+
+    ch = ChannelDef("C", 0, 10, unit="µV", digital_min=-2048, digital_max=2047,
+                    physical_min=-100, physical_max=100).to_dict()
+    stim = dict(ch, channel_id=1, label="S", type="stim")
+    path = str(tmp_path / "test_eeg.fif")
+    data = {0: np.array([-2048, 2047]), 1: np.array([0, 7])}
+    write_fif_from_study(path, {"channels": [ch, stim]}, data, [])
+    with mne.io.read_raw_fif(path, verbose=False) as raw:
+        np.testing.assert_allclose(raw.get_data(), [[-1e-4, 1e-4], [0, 7]], rtol=1e-6)
+    stim["sample_rate"] = 20
+    with pytest.raises(ValueError, match="aligned"):
+        write_fif_from_study(path, {"channels": [ch, stim]}, data, [])
