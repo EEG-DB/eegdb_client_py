@@ -33,11 +33,17 @@ def write_npz_from_study(
         arrays["acquisition_metadata_json"] = np.asarray(
             json.dumps(study["acquisition_metadata"], allow_nan=False)
         )
-        arrays["channel_types"] = np.asarray([str(ch.get("type", "")) for ch in channels])
-        arrays["units"] = np.asarray([str(ch.get("unit", "")) for ch in channels])
+    if "record_start_unix_us" in study:
+        arrays["record_start_unix_us"] = np.int64(study["record_start_unix_us"])
+    for field in ("digital_min", "digital_max", "physical_min", "physical_max"):
+        arrays[field] = np.asarray([ch.get(field, 0) for ch in channels])
+    arrays["channel_types"] = np.asarray([str(ch.get("type", "")) for ch in channels])
+    arrays["units"] = np.asarray([str(ch.get("unit", "")) for ch in channels])
 
     for ch in channels:
         ch_id = int(ch["channel_id"])
+        spans = ch.get("spans", [(0, len(channel_data[ch_id]))])
+        arrays[f"spans_{ch_id}"] = np.asarray(spans, dtype=np.uint64).reshape(-1, 2)
         arrays[f"ch_{ch_id}"] = np.asarray(channel_data[ch_id])
 
     if events:

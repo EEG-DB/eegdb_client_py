@@ -180,3 +180,39 @@ def test_mixed_clocks_cover_each_source_index_once():
         for cid, original in arrays.items():
             chunks = [a for channel, _, a in client.writes if channel == cid]
             np.testing.assert_array_equal(np.concatenate(chunks), original)
+
+
+def test_download_uses_channel_spans_and_preserves_target_on_failure(tmp_path):
+    import pytest
+    from eegdb_client.download.fetcher import download_study, _probe_channel_length
+
+    class Client(DownloadClient):
+        def get_study(self, study_id):
+            return {"num_samples": 2, "channels": [
+                {"channel_id": 0, "valid_count": 2, "spans": [(0, 2)]},
+                {"channel_id": 1, "valid_count": 5, "spans": [(0, 2), (8, 11)]},
+            ]}
+
+        def read_events(self, study_id):
+            return []
+
+    client = Client()
+    target = str(tmp_path / "test.npz")
+    download_study(client, "s", target, "npz", batch_size=2)
+    with np.load(target) as data:
+        np.testing.assert_array_equal(data["ch_1"], [0, 1, 8, 9, 10])
+        np.testing.assert_array_equal(data["spans_1"], [[0, 2], [8, 11]])
+    with pytest.raises(ValueError, match="sparse"):
+        download_study(client, "s", target, "edf")
+    with np.load(target) as data:
+        assert len(data["ch_0"]) == 2
+    for n in (0, 1, 3, 5, 12, 14):
+        client.read_batch = lambda s, c, t, i, k: (i, [1] if i < n else [])
+        assert _probe_channel_length(client, "s", 0, 1) == n
+
+    def fail(*args):
+        raise ConnectionError()
+
+    client.read_batch = fail
+    with pytest.raises(ConnectionError):
+        _probe_channel_length(client, "s", 0, 1)
