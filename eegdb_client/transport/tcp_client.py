@@ -172,11 +172,14 @@ class EEGDBTCPClient:
         attrs: Optional[Dict[str, Any]] = None,
         source_file: Optional[Dict[str, Any]] = None,
         acquisition_metadata: Optional[Dict[str, Any]] = None,
+        record_start_unix_us: Optional[int] = None,
+        data_record_dur_sec: float = 0.0,
     ) -> str:
         response = self._exchange(
             protocol.Envelope(
                 create_study_request=protocol.CreateStudyRequest(
                     name=name,
+                    record_start_unix_us=record_start_unix_us, data_record_dur_sec=data_record_dur_sec,
                     channels=[self._channel_to_proto(channel) for channel in channels],
                     attributes=self._attrs_to_proto(attrs or {}),
                     source_file=self._source_to_proto(source_file) if source_file else None,
@@ -190,6 +193,9 @@ class EEGDBTCPClient:
         if not response.HasField("create_study_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
         study = response.create_study_response.study
+        if record_start_unix_us is not None and (
+                not study.HasField("record_start_unix_us") or study.record_start_unix_us != record_start_unix_us):
+            raise TCPError(0, "server did not preserve recording start")
         if acquisition_metadata is not None and not study.acquisition_metadata_json:
             raise TCPError(0, f"server did not preserve acquisition metadata for Study {study.study_id}")
         return study.study_id

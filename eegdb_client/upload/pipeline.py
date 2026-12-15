@@ -17,6 +17,8 @@ import json
 import logging
 import math
 from fractions import Fraction
+from dataclasses import replace
+from datetime import timezone
 import os
 from collections import Counter
 from pathlib import Path
@@ -83,8 +85,14 @@ def _upload_source_file(
     if len(steps) != len(channels) or any(step <= 0 for step in steps.values()):
         raise ValueError("expected unique channel IDs and positive sample rates")
     totals = {cid: source.channel_length(cid) for cid in steps}
+    origin = None
+    if source.start_time is not None:
+        start = source.start_time
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        origin = round(start.timestamp() * 1_000_000)
     schema = hashlib.sha256(json.dumps(
-        [channels, totals, str(duration)], sort_keys=True, allow_nan=False
+        [channels, totals, str(duration), origin, source.data_record_dur_sec], sort_keys=True, allow_nan=False
     ).encode()).hexdigest()
     source_meta = {
         "original_name": os.path.basename(source.path),
@@ -106,7 +114,8 @@ def _upload_source_file(
         if on_progress:
             on_progress(f"Resuming study {study_id}", 0.05)
     else:
-        create_options = {"source_file": source_meta}
+        create_options = {"source_file": source_meta, "record_start_unix_us": origin,
+                          "data_record_dur_sec": source.data_record_dur_sec}
         if source.acquisition_metadata is not None:
             create_options["acquisition_metadata"] = source.acquisition_metadata
         study_id = client.create_study(source.name, channels, attrs_dict, **create_options)
@@ -159,10 +168,10 @@ def _upload_source_file(
         raise ValueError("incomplete channel upload")
 
     if source.events and (checkpoint is None or not checkpoint.events_complete):
-        missing = source.events
+        missing = [replace(event, onset=event.onset + (origin or 0)) for event in source.events]
         if checkpoint is not None:
             existing = client.read_events(study_id)
-            missing = _missing_events(source.events, existing)
+            missing = _missing_events(missing, existing)
         if missing:
             client.write_events(study_id, missing)
         if checkpoint is not None:

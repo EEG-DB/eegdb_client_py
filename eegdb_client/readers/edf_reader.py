@@ -7,7 +7,7 @@ import os
 import numpy as np
 import pyedflib
 
-from ..models import DT_INT16, DT_INT24, ChannelDef, SourceFile
+from ..models import DT_INT16, DT_INT24, ChannelDef, Event, SourceFile
 
 
 def read_edf(path: str) -> SourceFile:
@@ -19,6 +19,7 @@ def read_edf(path: str) -> SourceFile:
         channels: list[ChannelDef] = []
         channel_lengths: dict[int, int] = {}
 
+        lengths = f.getNSamples()
         for i in range(n_signals):
             dig_min = int(f.getDigitalMinimum(i))
             dig_max = int(f.getDigitalMaximum(i))
@@ -48,10 +49,19 @@ def read_edf(path: str) -> SourceFile:
                 samples_per_record=spr,
             )
             channels.append(ch)
-            channel_lengths[i] = int(f.getNSamples()[i])
+            channel_lengths[i] = int(lengths[i])
 
         fmt = "bdf" if is_bdf else "edf"
+        events = [
+            Event(type="marker", onset=round(onset * 1_000_000),
+                  duration=max(0, round(duration * 1_000_000)),
+                  code=str(text), description=str(text), source=fmt + "+",
+                  attributes={"duration_unknown": "true"} if duration < 0 else {})
+            for onset, duration, text in zip(*f.readAnnotations())
+        ]
         return SourceFile(
+            events=events,
+            close_callback=f.close,
             path=path,
             format=fmt,
             name=os.path.splitext(os.path.basename(path))[0],
@@ -62,26 +72,17 @@ def read_edf(path: str) -> SourceFile:
             data_record_dur_sec=float(f.datarecord_duration),
             channel_lengths=channel_lengths,
             channel_reader=lambda channel_id, start, stop: _read_digital_range(
-                path, channel_id, start, stop, data_type
+                f, channel_id, start, min(stop, channel_lengths[channel_id]), data_type
             ),
         )
-    finally:
+    except BaseException:
         f.close()
+        raise
 
 
-def _read_digital_range(
-    path: str, signal_idx: int, start: int, stop: int, data_type: int
-) -> np.ndarray:
-    f = pyedflib.EdfReader(path)
-    try:
-        n = min(max(0, stop - start), max(0, int(f.getNSamples()[signal_idx]) - start))
-        if n == 0:
-            dtype = np.int16 if data_type == DT_INT16 else np.int32
-            return np.empty(0, dtype=dtype)
-        buf = np.zeros(n, dtype=np.int32)
-        f.read_digital_signal(signal_idx, start, n, buf)
-    finally:
-        f.close()
-    if data_type == DT_INT16:
-        return buf.astype(np.int16)
-    return buf
+def _read_digital_range(reader, signal_idx: int, start: int, stop: int, data_type: int) -> np.ndarray:
+    n = max(0, stop - start)
+    buf = np.empty(n, dtype=np.int32)
+    if n:
+        reader.read_digital_signal(signal_idx, start, n, buf)
+    return buf.astype(np.int16) if data_type == DT_INT16 else buf

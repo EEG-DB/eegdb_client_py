@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from typing import List
 
 import mne
@@ -37,7 +38,7 @@ def raw_to_source_file(raw: mne.io.BaseRaw, path: str, fmt: str) -> SourceFile:
         )
         channel_lengths[i] = int(raw.n_times)
 
-    events = _annotations_to_events(raw, offset=raw.first_time if is_meg else 0)
+    events = _annotations_to_events(raw, offset=raw.first_time)
     if is_meg:
         events.extend(_stimulus_events(raw, channel_types))
         events.sort(key=lambda event: event.onset)
@@ -50,7 +51,7 @@ def raw_to_source_file(raw: mne.io.BaseRaw, path: str, fmt: str) -> SourceFile:
         events=events,
         patient_id=str(raw.info.get("subject_info") or ""),
         recording_id=raw.info.get("description") or "",
-        start_time=raw.info.get("meas_date"),
+        start_time=(raw.info["meas_date"] + timedelta(seconds=raw.first_time) if raw.info.get("meas_date") else None),
         data_record_dur_sec=1.0,
         channel_lengths=channel_lengths,
         channel_reader=lambda channel_id, start, stop: raw.get_data(

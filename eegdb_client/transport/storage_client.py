@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Union
 from uuid import uuid4
 
@@ -67,6 +68,8 @@ class EEGDBStorageClient:
         attrs: Optional[Dict[str, Any]] = None,
         source_file: Optional[Dict[str, Any]] = None,
         acquisition_metadata: Optional[Dict[str, Any]] = None,
+        record_start_unix_us: Optional[int] = None,
+        data_record_dur_sec: float = 0.0,
     ) -> str:
         study: Dict[str, Any] = {
             "study_id": uuid4().hex,
@@ -74,6 +77,9 @@ class EEGDBStorageClient:
             "channels": channels,
             "attributes": attrs or {},
         }
+        study["data_record_dur_sec"] = data_record_dur_sec
+        if record_start_unix_us is not None:
+            study["record_start_time"] = datetime.fromtimestamp(record_start_unix_us / 1e6, timezone.utc).isoformat()
         if source_file:
             study["source_file"] = source_file
         if acquisition_metadata is not None:

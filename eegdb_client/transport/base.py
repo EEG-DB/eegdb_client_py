@@ -38,6 +38,8 @@ class TransferClient(Protocol):
         attrs: Optional[Dict[str, Any]] = None,
         source_file: Optional[Dict[str, Any]] = None,
         acquisition_metadata: Optional[Dict[str, Any]] = None,
+        record_start_unix_us: Optional[int] = None,
+        data_record_dur_sec: float = 0.0,
     ) -> str: ...
 
     def get_study(self, study_id: str) -> Dict[str, Any]: ...
