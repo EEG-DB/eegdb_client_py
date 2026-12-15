@@ -82,9 +82,20 @@ unset EEGDB_PASSWORD
 
 Run `eegdb-client --help` for directory, BIDS, LSL, and multi-study export commands.
 
-上传默认支持断点续传。每个完整时间窗口成功后，客户端保存本地检查点。对相同文件和目标重试时，会继续使用服务端尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
+上传默认支持断点续传。客户端按通道保存服务端确认的下一索引。恢复时逐块核对已写入的样本，目标已被改写时停止上传。对相同文件和目标重试时，会继续使用服务端尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
 
-Uploads are resumable by default. The client records a local checkpoint after each complete time window and reuses the partial server Study when the same file and target are retried. Use `--no-resume` to start without recovery, or `--checkpoint PATH` to choose the single-file upload checkpoint location. `import-dir` continues after individual failures; rerunning the same command resumes incomplete files.
+Uploads are resumable by default. The client checkpoints acknowledged positions per channel. On retry, it compares the stored prefix with the source before continuing the same Study. Use `--no-resume` to start without recovery, or `--checkpoint PATH` to choose the single-file upload checkpoint location. `import-dir` continues after individual failures; rerunning the same command resumes incomplete files.
+
+### 下载完整性与时间轴
+
+配套的 TCP 服务端或嵌入式存储库必须支持通道区间和传输版本。下载按通道读取有效区间，读取过程中若发生样本、事件或元数据写入，客户端会中止并保留原目标文件。请等写入停止后重试。可安装 `eegdb-client[fast]` 启用原生 CRC32C。
+
+- NPZ 中的 `ch_7` 是通道 7 的紧凑样本数组。`spans_7` 的每行是一个左闭右开区间 `[start, end)`，按顺序从数组取出 `end - start` 个值。真实的零值会保留。单位和量程按 `channel_ids` 排列。
+- FIF 要求同采样率、同长度且无缺口。电压通道经过标定并转换为伏，触发码保持原值。EDF/BDF 要求所有通道可以用完整记录精确表示，缺口或时长不同的记录请用 NPZ。
+- 文件中的事件相对首个样本，以微秒计。记录起点已知时，上传会加上起点，下载会减去起点。无时区的 EDF 日期按 UTC 解释。NPZ 的 `record_start_unix_us` 仅在已知时出现。
+- HTTP 的 `read_channels_by_index` 只返回连续数组。稀疏查询使用 `query_channels` 获取原索引。Epoch 数据必须提供有效的 `sample_rate`，`pre_samples` 是事件对齐位置。
+
+### 下载解码
 
 下载默认使用服务端解码。部署方单独提供兼容的 `eegdb_codec` Python 包后，可使用 `--local-decode`。当前 codec 仓库提供 Go API 和 C 解码 ABI。本地解码模式下，`--codec` 可选择 `lz4`、`zstd`、`flac`、`wavpack`、`fast`、`balanced` 或 `smallest`，用于设置服务端批次编码。
 
