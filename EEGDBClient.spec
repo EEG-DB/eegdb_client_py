@@ -7,8 +7,10 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 
 PROJECT_ROOT = os.path.abspath(SPECPATH)
 
-datas = []
-datas.append((os.path.join(PROJECT_ROOT, 'LICENSE'), '.'))
+datas = [
+    (os.path.join(PROJECT_ROOT, name), '.')
+    for name in ('LICENSE', 'NOTICE', 'COMMERCIAL_LICENSE.md')
+]
 datas.append((os.path.join(PROJECT_ROOT, 'THIRD_PARTY_LICENSES', 'WAVPACK-LICENSE'), 'THIRD_PARTY_LICENSES'))
 binaries = []
 hiddenimports = [

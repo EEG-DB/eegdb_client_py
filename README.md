@@ -30,9 +30,13 @@ On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1
 
 ## 许可证 / License
 
-客户端源码采用 [Apache-2.0](LICENSE) 许可。可选桌面界面依赖 PyQt6 和 PyQt6-Fluent-Widgets。分发包含这些依赖的桌面程序时，应记录适用的第三方许可，并按相关条款提供许可声明和对应源码。包含单独安装的 codec 时，应附带 [WavPack 许可声明](THIRD_PARTY_LICENSES/WAVPACK-LICENSE)。
+本项目采用 [PolyForm Noncommercial 1.0.0](LICENSE) 或[商业授权](COMMERCIAL_LICENSE.md)。
 
-The client source uses [Apache-2.0](LICENSE). The optional desktop interface uses PyQt6 and PyQt6-Fluent-Widgets. Before distributing a combined desktop bundle, document the applicable third-party licenses and provide their notices and corresponding source as required by the applicable terms. For a bundle that includes a separately installed codec, include the [WavPack notice](THIRD_PARTY_LICENSES/WAVPACK-LICENSE).
+EEGDB 商业授权不包含 [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) 和 [PyQt6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) 的授权。分发桌面程序前，请确认已取得与分发方式相容的第三方授权，并按适用条款提供许可声明和对应源码。包含单独安装的 codec 时，应附带 [WavPack 许可声明](THIRD_PARTY_LICENSES/WAVPACK-LICENSE)。
+
+This project is available under [PolyForm Noncommercial 1.0.0](LICENSE) or a separate [Commercial License](COMMERCIAL_LICENSE.md).
+
+The EEGDB commercial license does not cover [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) or [PyQt6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets). Before distributing the desktop application, obtain compatible licenses for both dependencies and provide notices and corresponding source as required by their terms. For a bundle that includes a separately installed codec, include the [WavPack notice](THIRD_PARTY_LICENSES/WAVPACK-LICENSE).
 
 <a id="desktop-gui"></a>
 
