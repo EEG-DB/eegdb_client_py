@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import os
@@ -21,14 +21,16 @@ class UploadCheckpoint:
     port: int
     database: str
     study_id: str
-    next_window_start: int = 0
+    schema: str
+    next_window: int = 0
+    next_indices: dict[str, int] = field(default_factory=dict)
     events_complete: bool = False
-    version: int = 1
+    version: int = 2
 
     @classmethod
     def load(cls, path: Path) -> "UploadCheckpoint":
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("version") != 1:
+        if not isinstance(data, dict) or data.get("version") != 2:
             raise ValueError(f"unsupported upload checkpoint: {path}")
         return cls(**data)
 

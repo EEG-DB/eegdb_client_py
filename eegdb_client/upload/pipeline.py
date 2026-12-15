@@ -12,7 +12,11 @@ Download may optionally use TCP ReadCompressedBatch + local eegdb_codec decode
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import math
+from fractions import Fraction
 import os
 from collections import Counter
 from pathlib import Path
@@ -72,6 +76,16 @@ def _upload_source_file(
     )
     attrs_dict = (attrs or StudyAttrs()).to_dict()
     channels = [ch.to_dict() for ch in source.channels]
+    duration = Fraction(str(batch_seconds))
+    if duration <= 0:
+        raise ValueError("batch_seconds must be positive")
+    steps = {ch.channel_id: Fraction(str(ch.sample_rate)) * duration for ch in source.channels}
+    if len(steps) != len(channels) or any(step <= 0 for step in steps.values()):
+        raise ValueError("expected unique channel IDs and positive sample rates")
+    totals = {cid: source.channel_length(cid) for cid in steps}
+    schema = hashlib.sha256(json.dumps(
+        [channels, totals, str(duration)], sort_keys=True, allow_nan=False
+    ).encode()).hexdigest()
     source_meta = {
         "original_name": os.path.basename(source.path),
         "format": source.format,
@@ -83,6 +97,8 @@ def _upload_source_file(
     if resume and checkpoint_file.is_file():
         checkpoint = UploadCheckpoint.load(checkpoint_file)
         checkpoint.validate(source.path, client)
+        if checkpoint.schema != schema:
+            raise ValueError("source channels or batch duration changed since checkpoint")
         existing = client.get_study(checkpoint.study_id)
         if source.acquisition_metadata is not None and not existing.get("acquisition_metadata"):
             raise ValueError("MEG checkpoint refers to a Study without acquisition metadata; upload without resume")
@@ -98,6 +114,7 @@ def _upload_source_file(
             identity = source_identity(source.path)
             checkpoint = UploadCheckpoint(
                 **identity,
+                schema=schema,
                 host=str(getattr(client, "host", "")),
                 port=int(getattr(client, "port", 0)),
                 database=str(getattr(client, "database", "default")),
@@ -113,43 +130,33 @@ def _upload_source_file(
             checkpoint_file.unlink(missing_ok=True)
         return study_id
 
-    # Use the first channel's rate for the shared time window (import-style).
-    ref_rate = float(channels[0].get("sample_rate") or 1.0)
-    batch_samples = max(1, int(round(ref_rate * batch_seconds)))
-    totals = {int(ch["channel_id"]): source.channel_length(int(ch["channel_id"])) for ch in channels}
-    max_total = max(
-        (
-            int(round(totals[int(ch["channel_id"])] * ref_rate / float(ch.get("sample_rate") or ref_rate)))
-            for ch in channels
-        ),
-        default=0,
-    )
-    n_windows = (max_total + batch_samples - 1) // batch_samples if max_total else 0
-
-    resume_start = checkpoint.next_window_start if checkpoint else 0
-    for start in range(resume_start, max_total, batch_samples):
-        for ch in channels:
-            ch_id = int(ch["channel_id"])
-            total = totals[ch_id]
-            # Scale window by channel rate vs reference so mixed-rate files stay aligned in time.
-            sample_rate = float(ch.get("sample_rate") or ref_rate)
-            ch_batch = max(1, int(round(sample_rate / ref_rate * batch_samples)))
-            ch_start = int(round(start * sample_rate / ref_rate))
-            if ch_start >= total:
+    # Adjacent half-open time windows share an exact boundary on each clock.
+    windows = max(math.ceil(totals[cid] / step) for cid, step in steps.items())
+    first = checkpoint.next_window if checkpoint else 0
+    positions = checkpoint.next_indices if checkpoint else {}
+    for window in range(first, windows):
+        for ch in source.channels:
+            cid = ch.channel_id
+            start = positions.get(str(cid), 0)
+            end = min(totals[cid], math.ceil((window + 1) * steps[cid]))
+            if start == end:
                 continue
-            end = min(ch_start + ch_batch, total)
-            values = source.read_channel(ch_id, ch_start, end)
-            client.write_batch(study_id, ch_id, int(ch["data_type"]), ch_start, values)
-        if on_progress and n_windows:
-            completed = min(max_total, start + batch_samples)
-            on_progress(
-                f"Window {completed // batch_samples + (completed % batch_samples > 0)}/{n_windows}",
-                0.05 + 0.85 * completed / max_total,
-            )
-        if resume:
-            assert checkpoint is not None
-            checkpoint.next_window_start = min(max_total, start + batch_samples)
+            if not 0 <= start < end:
+                raise ValueError(f"invalid checkpoint position for channel {cid}")
+            values = source.read_channel(cid, start, end)
+            if values.ndim != 1 or len(values) != end - start:
+                raise ValueError(f"short source read for channel {cid} at {start}")
+            client.write_batch(study_id, cid, ch.data_type, start, values)
+            positions[str(cid)] = end
+            if checkpoint:
+                checkpoint.save(checkpoint_file)
+        if checkpoint:
+            checkpoint.next_window = window + 1
             checkpoint.save(checkpoint_file)
+        if on_progress:
+            on_progress(f"Window {window+1}/{windows}", 0.05 + 0.85 * (window+1) / windows)
+    if any(positions.get(str(cid), 0) != total for cid, total in totals.items()):
+        raise ValueError("incomplete channel upload")
 
     if source.events and (checkpoint is None or not checkpoint.events_complete):
         missing = source.events

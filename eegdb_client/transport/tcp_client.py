@@ -218,6 +218,9 @@ class EEGDBTCPClient:
         if not response.HasField("write_batch_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
 
+        if response.write_batch_response.written != len(arr):
+            raise TCPError(0, f"short write for channel {channel_id} at {start_index}")
+
     def write_events(self, study_id: str, events: List[Event]) -> None:
         response = self._exchange(
             protocol.Envelope(

@@ -145,7 +145,7 @@ def test_upload_resumes_after_last_complete_window(tmp_path: Path):
 
     checkpoint = UploadCheckpoint.load(checkpoint_path)
     assert checkpoint.study_id == "study-1"
-    assert checkpoint.next_window_start == 2
+    assert checkpoint.next_indices == {"0": 2}
 
     class ResumedClient(UploadClient):
         host = "localhost"
@@ -167,3 +167,16 @@ def test_upload_resumes_after_last_complete_window(tmp_path: Path):
     assert study_id == "study-1"
     assert [start for _, start, _ in resumed.writes] == [2, 4]
     assert not checkpoint_path.exists()
+
+
+def test_mixed_clocks_cover_each_source_index_once():
+    for rate, seconds, batch in [(250, 1, .1), (12.25, 40, 10), (1, 1, .1)]:
+        client = UploadClient()
+        arrays = {0: np.arange(256 * seconds), 1: np.arange(int(rate * seconds))}
+        source = SourceFile("mixed.edf", "edf", "mixed",
+                            [ChannelDef("A", 0, 256), ChannelDef("B", 1, rate)],
+                            channel_data=arrays)
+        upload_source_file(client, source, batch_seconds=batch, resume=False)
+        for cid, original in arrays.items():
+            chunks = [a for channel, _, a in client.writes if channel == cid]
+            np.testing.assert_array_equal(np.concatenate(chunks), original)
