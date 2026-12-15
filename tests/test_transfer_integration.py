@@ -1,0 +1,82 @@
+"""End-to-end checks against a temporary database or a dedicated test server."""
+
+import os
+
+import numpy as np
+import pytest
+
+from eegdb_client.download.fetcher import download_study
+from eegdb_client.models import ChannelDef, SourceFile
+from eegdb_client.transport.storage_client import EEGDBStorageClient
+from eegdb_client.transport.tcp_client import EEGDBTCPClient
+from eegdb_client.upload.pipeline import upload_source_file
+
+
+@pytest.fixture(params=["embedded", "tcp"])
+def transfer_client(request, tmp_path):
+    if request.param == "embedded":
+        lib = os.environ.get("EEGDB_MEG_TEST_STORAGE_LIB")
+        if not lib:
+            pytest.skip("set EEGDB_MEG_TEST_STORAGE_LIB for native binding integration")
+        client = EEGDBStorageClient(tmp_path / "data", library_path=lib)
+    else:
+        port = os.environ.get("EEGDB_MEG_TEST_TCP_PORT")
+        if not port:
+            pytest.skip("set EEGDB_MEG_TEST_TCP_PORT for a dedicated test server")
+        client = EEGDBTCPClient("127.0.0.1", int(port), tls_verify=False)
+    with client:
+        yield client
+
+
+def test_sparse_roundtrip(transfer_client, tmp_path):
+    client = transfer_client
+    sid = client.create_study("sparse", [ChannelDef("signal", 0, 10).to_dict()])
+    try:
+        client.write_batch(sid, 0, 1, 0, [0, 11])
+        client.write_batch(sid, 0, 1, 100, [13, 14, 15])
+        client.flush_study(sid)
+        for local in (False, True):
+            if local and not (isinstance(client, EEGDBTCPClient) and os.environ.get("EEGDB_CODEC_LIB")):
+                continue
+            path = download_study(client, sid, str(tmp_path / "out.npz"), "npz", 2, local_decode=local)
+            with np.load(path) as values:
+                np.testing.assert_array_equal(values["ch_0"], [0, 11, 13, 14, 15])
+                np.testing.assert_array_equal(values["spans_0"], [[0, 2], [100, 103]])
+    finally:
+        client.delete_study(sid)
+
+
+def test_resume_after_lost_reply(transfer_client, tmp_path, monkeypatch):
+    client = transfer_client
+    checkpoint = tmp_path / "checkpoint.json"
+    path = tmp_path / "source.edf"
+    path.write_bytes(b"fixture")
+    data = {0: np.arange(1280, dtype=np.int16), 1: np.arange(5120, dtype=np.int16)}
+    channels = [ChannelDef("slow", 0, 128), ChannelDef("fast", 1, 512)]
+
+    def upload():
+        source = SourceFile(str(path), "edf", "mixed", channels, channel_data=data)
+        return upload_source_file(client, source, batch_seconds=0.1, checkpoint_path=checkpoint)
+
+    write = client.write_batch
+    created = []
+
+    def disconnect(sid, *args):
+        created.append(sid)
+        write(sid, *args)
+        raise ConnectionError("lost acknowledgement")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "write_batch", disconnect)
+            with pytest.raises(ConnectionError):
+                upload()
+        assert upload() == created[0]
+        assert not checkpoint.exists()
+        saved = download_study(client, created[0], str(tmp_path / "mixed.npz"), "npz")
+        with np.load(saved) as values:
+            for cid, expected in data.items():
+                np.testing.assert_array_equal(values[f"ch_{cid}"], expected)
+    finally:
+        if created:
+            client.delete_study(created[0])
