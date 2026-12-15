@@ -91,6 +91,17 @@ class EEGDBStorageClient:
             for study_id in store.list_studies()
         ]
 
+    def get_study_for_download(self, study_id: str) -> Dict[str, Any]:
+        study = self.get_study(study_id)
+        coverage = self._store().signal_coverage(study_id)
+        for channel in study["channels"]:
+            ranges = coverage.get(str(channel["channel_id"])) or []
+            spans = [(r["start"], r["end"]) for r in ranges]
+            channel.update(spans=spans, valid_count=sum(b - a for a, b in spans),
+                           start_index=spans[0][0] if spans else 0,
+                           end_index_exclusive=spans[-1][1] if spans else 0)
+        return study
+
     def get_study(self, study_id: str) -> Dict[str, Any]:
         return self._normalize_study(self._store().get_study(study_id))
 

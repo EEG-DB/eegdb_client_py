@@ -250,10 +250,16 @@ class EEGDBTCPClient:
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
         return [self._study_to_dict(study) for study in response.list_studies_response.studies]
 
-    def get_study(self, study_id: str) -> Dict[str, Any]:
+    def get_study_for_download(self, study_id: str) -> Dict[str, Any]:
+        study = self.get_study(study_id, include_coverage=True)
+        if any("spans" not in ch for ch in study["channels"]):
+            raise TCPError(0, "server did not provide sample coverage")
+        return study
+
+    def get_study(self, study_id: str, *, include_coverage: bool = False) -> Dict[str, Any]:
         response = self._exchange(
             protocol.Envelope(
-                get_study_request=protocol.GetStudyRequest(study_id=study_id)
+                get_study_request=protocol.GetStudyRequest(study_id=study_id, include_coverage=include_coverage)
             )
         )
         if not response.HasField("get_study_response"):
@@ -317,14 +323,17 @@ class EEGDBTCPClient:
                     channel_id=channel_id,
                     data_type=data_type,
                     start_index=start_index,
-                    sample_count=sample_count,
+                    sample_count=sample_count, indexed=True, end_index_exclusive=start_index + sample_count,
                 )
             )
         )
         if not response.HasField("read_batch_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
         batch = response.read_batch_response
+        _check_page(batch, study_id, channel_id, data_type, start_index, sample_count)
         dtype = np.dtype(numpy_dtype(batch.data_type)).newbyteorder("<")
+        if len(batch.samples_le) != batch.sample_count * dtype.itemsize:
+            raise TCPError(0, "invalid sample payload length")
         values = np.frombuffer(batch.samples_le, dtype=dtype, count=batch.sample_count).copy()
         return batch.start_index, values
 
@@ -347,7 +356,7 @@ class EEGDBTCPClient:
                     channel_id=channel_id,
                     data_type=data_type,
                     start_index=start_index,
-                    sample_count=sample_count,
+                    sample_count=sample_count, indexed=True, end_index_exclusive=start_index + sample_count,
                     block_codec=int(block_codec) + 1,
                 )
             )
@@ -355,6 +364,7 @@ class EEGDBTCPClient:
         if not response.HasField("read_compressed_batch_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
         batch = response.read_compressed_batch_response
+        _check_page(batch, study_id, channel_id, data_type, start_index, sample_count)
         return (
             batch.start_index,
             batch.sample_count,
@@ -399,14 +409,14 @@ class EEGDBTCPClient:
                 _, got, algorithm, compressed = self.read_compressed_batch(
                     study_id, channel_id, data_type, start, count, block_codec
                 )
-                if got == 0:
-                    break
+                if got != count:
+                    raise TCPError(0, "incomplete channel read")
                 chunks.append(codec.decode(data_type, algorithm, got, compressed))
                 start += got
             else:
                 _, values = self.read_batch(study_id, channel_id, data_type, start, count)
-                if len(values) == 0:
-                    break
+                if len(values) != count:
+                    raise TCPError(0, "incomplete channel read")
                 chunks.append(values)
                 start += len(values)
         if not chunks:
@@ -527,6 +537,7 @@ class EEGDBTCPClient:
             unit=str(value.get("unit", "")),
             sample_rate=float(value.get("sample_rate", 0)),
             data_type=int(value.get("data_type", DT_INT16)),
+            samples_per_record=int(value.get("samples_per_record", 0)),
             physical_min=float(value.get("physical_min", 0)),
             physical_max=float(value.get("physical_max", 0)),
             digital_min=int(value.get("digital_min", 0)),
@@ -656,6 +667,13 @@ class EEGDBTCPClient:
                     "type": channel.type,
                     "unit": channel.unit,
                     "sample_rate": channel.sample_rate,
+                    "samples_per_record": channel.samples_per_record,
+                    **({
+                        "start_index": channel.start_index,
+                        "end_index_exclusive": channel.end_index_exclusive,
+                        "valid_count": channel.valid_count,
+                        "spans": [(span.start_index, span.start_index + span.sample_count) for span in channel.spans],
+                    } if channel.HasField("end_index_exclusive") else {}),
                     "data_type": channel.data_type,
                     "physical_min": channel.physical_min,
                     "physical_max": channel.physical_max,
@@ -666,6 +684,8 @@ class EEGDBTCPClient:
                 }
                 for channel in value.channels
             ],
+            "data_record_dur_sec": value.data_record_dur_sec,
+            **({"record_start_unix_us": value.record_start_unix_us} if value.HasField("record_start_unix_us") else {}),
             "start_index": value.start_index,
             "end_index": value.end_index,
             "num_samples": value.num_samples,
@@ -694,3 +714,12 @@ def _crc32c(data: bytes) -> int:
     for value in data:
         crc = _CRC32C_TABLE[(crc ^ value) & 0xFF] ^ (crc >> 8)
     return crc ^ 0xFFFFFFFF
+
+def _check_page(batch, study_id, channel_id, data_type, start, count):
+    if (batch.study_id, batch.channel_id, batch.data_type, batch.start_index) != (
+        study_id, channel_id, data_type, start
+    ) or batch.next_index != start + count or not batch.done:
+        raise TCPError(0, "unexpected batch identity or scan position")
+    spans = [(span.start_index, span.sample_count) for span in batch.spans]
+    if batch.sample_count > count or spans != ([(start, batch.sample_count)] if batch.sample_count else []):
+        raise TCPError(0, "sparse or invalid batch, download indexed spans as NPZ")
