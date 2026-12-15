@@ -110,7 +110,9 @@ class EEGDBEpochs:
     def from_response(cls, response: Dict[str, Any]) -> "EEGDBEpochs":
         epochs = list(response.get("epochs") or [])
         channel_ids = [int(ch) for ch in (response.get("channels") or infer_channel_ids(epochs))]
-        sample_rate = float(response.get("sample_rate") or infer_sample_rate(epochs) or 0.0)
+        sample_rate = float(response.get("sample_rate") or 0.0)
+        if not np.isfinite(sample_rate) or sample_rate <= 0:
+            raise ValueError("missing or invalid sample_rate")
         data, channel_names, units = epoch_tensor(epochs, channel_ids)
         pre_ms = int(response.get("pre_ms") or 0)
         events = [dict(epoch.get("event") or {}) for epoch in epochs]
@@ -119,7 +121,7 @@ class EEGDBEpochs:
             study_id=str(response.get("study_id", "")),
             data=data,
             sample_rate=sample_rate,
-            time_axis_ms=time_axis_ms(pre_ms, data.shape[-1], sample_rate),
+            time_axis_ms=time_axis_ms(pre_ms, data.shape[-1], sample_rate, response.get("pre_samples")),
             channel_ids=channel_ids,
             channel_names=channel_names,
             events=events,
@@ -149,6 +151,8 @@ class EEGDBEpochs:
         data = self.data.astype(np.float64, copy=True)
         if scale_units:
             for idx, unit in enumerate(self.units):
+                if unit == "digital":
+                    raise ValueError("request physical epochs for conversion to volts")
                 data[:, idx, :] *= unit_scale_to_volts(unit)
         info = mne.create_info(ch_names=self.channel_names, sfreq=self.sample_rate, ch_types=ch_types)
         events, event_id = mne_events(self.events, self.sample_rate)
@@ -176,7 +180,7 @@ def epoch_tensor(epochs: List[Dict[str, Any]], channel_ids: List[int]) -> tuple[
     for channel_id in channel_ids:
         first = first_channels.get(channel_id, {})
         channel_names.append(str(first.get("label") or f"CH{channel_id}"))
-        units.append(str(first.get("unit") or ""))
+        units.append("digital" if first.get("data_type") in {"int16", "int24"} else str(first.get("unit") or ""))
 
     for epoch_index, epoch in enumerate(epochs):
         by_id = channels_by_id(epoch.get("channels") or [])
@@ -186,6 +190,8 @@ def epoch_tensor(epochs: List[Dict[str, Any]], channel_ids: List[int]) -> tuple[
                 raise ValueError(
                     f"epoch {epoch_index} channel {channel_id} has {len(samples)} samples, expected {sample_count}"
                 )
+            if not samples.size or not np.isfinite(samples).all():
+                raise ValueError("empty or non-finite epoch samples")
             data[epoch_index, ch_index, :] = samples
     return data, channel_names, units
 
@@ -200,21 +206,12 @@ def infer_channel_ids(epochs: List[Dict[str, Any]]) -> List[int]:
     return [int(ch.get("channel_id")) for ch in (epochs[0].get("channels") or [])]
 
 
-def infer_sample_rate(epochs: List[Dict[str, Any]]) -> float:
-    for epoch in epochs:
-        for channel in epoch.get("channels") or []:
-            value = channel.get("effective_sample_rate") or channel.get("sample_rate")
-            if value:
-                return float(value)
-    return 0.0
-
-
-def time_axis_ms(pre_ms: int, samples: int, sample_rate: float) -> np.ndarray:
-    if samples <= 0:
-        return np.empty(0, dtype=np.float64)
-    if sample_rate <= 0:
-        return np.arange(samples, dtype=np.float64) - float(pre_ms)
-    return -float(pre_ms) + np.arange(samples, dtype=np.float64) * 1000.0 / sample_rate
+def time_axis_ms(pre_ms: int, samples: int, sample_rate: float, pre_samples: Optional[int] = None) -> np.ndarray:
+    if not np.isfinite(sample_rate) or sample_rate <= 0:
+        raise ValueError("invalid sample_rate")
+    if pre_samples is None:
+        pre_samples = int(np.floor(pre_ms * sample_rate / 1000 + 0.5))
+    return (np.arange(samples, dtype=np.float64) - pre_samples) * 1000.0 / sample_rate
 
 
 def epoch_metadata(epoch: Dict[str, Any]) -> Dict[str, Any]:
@@ -241,7 +238,7 @@ def mne_events(events: List[Dict[str, Any]], sample_rate: float) -> tuple[np.nda
 
 
 def unit_scale_to_volts(unit: str) -> float:
-    unit = unit.strip().lower()
+    unit = unit.strip().lower().replace("µ", "u").replace("μ", "u")
     if unit in {"uv", "microvolt", "microvolts"}:
         return 1e-6
     if unit in {"mv", "millivolt", "millivolts"}:

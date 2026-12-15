@@ -76,3 +76,15 @@ def test_unit_scale_to_volts():
     assert unit_scale_to_volts("uV") == 1e-6
     assert unit_scale_to_volts("mV") == 1e-3
     assert unit_scale_to_volts("digital") == 1.0
+
+
+def test_epoch_clock_and_invalid_rates():
+    import pytest
+
+    response = {"pre_ms": 4, "pre_samples": 1, "channels": [0],
+                "epochs": [{"channels": [{"channel_id": 0, "samples": [1, 2, 3]}]}]}
+    for rate in (None, 0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="sample_rate"):
+            EEGDBEpochs.from_response(dict(response, sample_rate=rate))
+    epochs = EEGDBEpochs.from_response(dict(response, sample_rate=250))
+    np.testing.assert_array_equal(epochs.time_axis_ms, [-4, 0, 4])
