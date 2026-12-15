@@ -97,8 +97,13 @@ class EEGDBStorageClient:
             for study_id in store.list_studies()
         ]
 
+    def transfer_token(self, study_id: str) -> str:
+        return self._store().transfer_token(study_id)
+
     def get_study_for_download(self, study_id: str) -> Dict[str, Any]:
+        token = self.transfer_token(study_id)
         study = self.get_study(study_id)
+        study["transfer_token"] = token
         coverage = self._store().signal_coverage(study_id)
         for channel in study["channels"]:
             ranges = coverage.get(str(channel["channel_id"])) or []

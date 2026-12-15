@@ -44,6 +44,10 @@ class TransferClient(Protocol):
 
     def get_study(self, study_id: str) -> Dict[str, Any]: ...
 
+    def get_study_for_download(self, study_id: str) -> Dict[str, Any]: ...
+
+    def transfer_token(self, study_id: str) -> str: ...
+
     def write_batch(
         self,
         study_id: str,

@@ -109,6 +109,8 @@ def download_study(
             study["record_start_time"] = datetime.fromtimestamp(origin / 1e6, timezone.utc).isoformat()
             study["record_start_unix_us"] = origin
         events = [replace(e, onset=e.onset - (origin or 0)) for e in client.read_events(study_id)]
+        if "transfer_token" in study and client.transfer_token(study_id) != study["transfer_token"]:
+            raise RuntimeError("study changed during download, retry after writes stop")
         staged = os.path.join(temp_dir, "result_" + ext + "." + ext)
         if ext == "npz":
             write_npz_from_study(staged, study, channel_data, events)

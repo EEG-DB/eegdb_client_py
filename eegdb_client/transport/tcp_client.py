@@ -262,15 +262,28 @@ class EEGDBTCPClient:
             raise TCPError(0, "server did not provide sample coverage")
         return study
 
-    def get_study(self, study_id: str, *, include_coverage: bool = False) -> Dict[str, Any]:
+    def transfer_token(self, study_id: str) -> str:
+        return self.get_study(study_id, include_token=True)["transfer_token"]
+
+    def get_study(self, study_id: str, *, include_coverage: bool = False,
+                  include_token: bool = False) -> Dict[str, Any]:
         response = self._exchange(
             protocol.Envelope(
-                get_study_request=protocol.GetStudyRequest(study_id=study_id, include_coverage=include_coverage)
+                get_study_request=protocol.GetStudyRequest(
+                    study_id=study_id, include_coverage=include_coverage,
+                    include_transfer_token=include_token,
+                )
             )
         )
         if not response.HasField("get_study_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
-        return self._study_to_dict(response.get_study_response.study)
+        details = response.get_study_response
+        result = self._study_to_dict(details.study)
+        if include_coverage or include_token:
+            if not details.transfer_token:
+                raise TCPError(0, "missing transfer token")
+            result["transfer_token"] = details.transfer_token
+        return result
 
     def search_studies(self, attrs: Dict[str, str]) -> List[Dict[str, Any]]:
         response = self._exchange(

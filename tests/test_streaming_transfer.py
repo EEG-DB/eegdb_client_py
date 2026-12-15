@@ -216,3 +216,27 @@ def test_download_uses_channel_spans_and_preserves_target_on_failure(tmp_path):
     client.read_batch = fail
     with pytest.raises(ConnectionError):
         _probe_channel_length(client, "s", 0, 1)
+
+
+def test_changed_recording_does_not_replace_existing_download(tmp_path):
+    import pytest
+    from eegdb_client.download.fetcher import download_study
+
+    class Client(DownloadClient):
+        def get_study(self, study_id):
+            return {"transfer_token": "a", "channels": [
+                {"channel_id": 0, "valid_count": 2, "spans": [(0, 2)]},
+            ]}
+
+        def read_events(self, study_id):
+            return []
+
+        def transfer_token(self, study_id):
+            return "b"
+
+    target = tmp_path / "existing.npz"
+    target.write_bytes(b"previous download")
+    with pytest.raises(RuntimeError, match="changed"):
+        download_study(Client(), "s", str(target), "npz")
+    assert target.read_bytes() == b"previous download"
+    assert list(tmp_path.iterdir()) == [target]
