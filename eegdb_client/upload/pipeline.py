@@ -24,8 +24,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable, Optional
 
+import numpy as np
+
 from ..models import SourceFile, StudyAttrs
-from ..transport.base import TransferClient
+from ..transport.base import TransferClient, numpy_dtype
 from .checkpoint import (
     UploadCheckpoint,
     default_checkpoint_path,
@@ -107,7 +109,9 @@ def _upload_source_file(
         checkpoint.validate(source.path, client)
         if checkpoint.schema != schema:
             raise ValueError("source channels or batch duration changed since checkpoint")
-        existing = client.get_study(checkpoint.study_id)
+        existing = getattr(client, "get_study_for_download", client.get_study)(checkpoint.study_id)
+        if "transfer_token" in existing:
+            _verify_resume(client, source, checkpoint, existing, totals, steps)
         if source.acquisition_metadata is not None and not existing.get("acquisition_metadata"):
             raise ValueError("MEG checkpoint refers to a Study without acquisition metadata; upload without resume")
         study_id = checkpoint.study_id
@@ -215,3 +219,34 @@ def _missing_events(wanted, existing):
         else:
             missing.append(event)
     return missing
+
+def _verify_resume(client, source, checkpoint, study, totals, steps):
+    """Check the acknowledged prefix and one possible lost acknowledgement."""
+    study_id = checkpoint.study_id
+    channels = {ch["channel_id"]: ch for ch in study["channels"]}
+    if set(channels) != set(totals):
+        raise ValueError("target channel set changed since checkpoint")
+    for ch in source.channels:
+        cid = ch.channel_id
+        remote = channels[cid]
+        for field in ("data_type", "sample_rate", "unit", "physical_min", "physical_max",
+                      "digital_min", "digital_max"):
+            if remote.get(field, 0) != getattr(ch, field):
+                raise ValueError(f"target channel {cid} metadata changed since checkpoint")
+        acknowledged = checkpoint.next_indices.get(str(cid), 0)
+        lo = min(totals[cid], math.ceil(checkpoint.next_window * steps[cid]))
+        hi = min(totals[cid], math.ceil((checkpoint.next_window + 1) * steps[cid]))
+        count = remote["valid_count"]
+        if (acknowledged not in (lo, hi) or count not in (acknowledged, hi)
+                or remote["spans"] != ([(0, count)] if count else [])):
+            raise ValueError(f"target channel {cid} coverage changed since checkpoint")
+        for start in range(0, count, 65536):
+            end = min(start + 65536, count)
+            position, values = client.read_batch(study_id, cid, ch.data_type, start, end - start)
+            expected = np.asarray(source.read_channel(cid, start, end), dtype=numpy_dtype(ch.data_type))
+            if position != start or len(expected) != end - start or values.tobytes() != expected.tobytes():
+                raise ValueError(f"target channel {cid} differs from source at block {start}")
+        # The server can have committed the next window before the connection broke.
+        checkpoint.next_indices[str(cid)] = count
+    if client.transfer_token(study_id) != study["transfer_token"]:
+        raise ValueError("target changed during resume verification")

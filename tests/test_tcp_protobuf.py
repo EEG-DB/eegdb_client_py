@@ -172,3 +172,15 @@ class ProtobufFrameTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_short_event_acknowledgement():
+    import pytest
+    from eegdb_client.models import Event
+
+    client = EEGDBTCPClient("localhost", 9000)
+    client._exchange = lambda _: protocol.Envelope(
+        write_events_response=protocol.WriteEventsResponse(written=1)
+    )
+    with pytest.raises(TCPError, match="acknowledge"):
+        client.write_events("s", [Event(1), Event(1)])

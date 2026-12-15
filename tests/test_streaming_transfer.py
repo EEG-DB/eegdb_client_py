@@ -240,3 +240,22 @@ def test_changed_recording_does_not_replace_existing_download(tmp_path):
         download_study(Client(), "s", str(target), "npz")
     assert target.read_bytes() == b"previous download"
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_resume_detects_same_length_overwrite_and_lost_ack(tmp_path):
+    import pytest
+    from eegdb_client.upload.pipeline import _verify_resume
+
+    channel = ChannelDef("C", 0, 2)
+    source = SourceFile("s", "edf", "s", [channel], channel_data={0: np.arange(6, dtype=np.int16)})
+    checkpoint = UploadCheckpoint("s", 6, 0, "h", 1, "d", "s", "schema", next_window=1, next_indices={"0": 2})
+    remote = dict(channel.to_dict(), valid_count=4, spans=[(0, 4)])
+    study = {"transfer_token": "token", "channels": [remote]}
+    client = DownloadClient()
+    client.transfer_token = lambda sid: "token"
+    client.read_batch = lambda *args: (0, np.array([7, 1, 2, 3], dtype=np.int16))
+    with pytest.raises(ValueError, match="differs"):
+        _verify_resume(client, source, checkpoint, study, {0: 6}, {0: 2})
+    client.read_batch = DownloadClient().read_batch
+    _verify_resume(client, source, checkpoint, study, {0: 6}, {0: 2})
+    assert checkpoint.next_indices == {"0": 4}

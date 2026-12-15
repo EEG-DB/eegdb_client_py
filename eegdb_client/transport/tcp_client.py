@@ -239,6 +239,9 @@ class EEGDBTCPClient:
         if not response.HasField("write_events_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
 
+        if response.write_events_response.written != len(events):
+            raise TCPError(0, "server did not acknowledge all events")
+
     def flush_study(self, study_id: str) -> None:
         response = self._exchange(
             protocol.Envelope(
