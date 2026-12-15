@@ -58,3 +58,19 @@ def test_fif_calibrates_adc_and_preserves_stimulus(tmp_path):
     stim["sample_rate"] = 20
     with pytest.raises(ValueError, match="aligned"):
         write_fif_from_study(path, {"channels": [ch, stim]}, data, [])
+
+
+def test_fractional_edf_clock_roundtrip(tmp_path):
+    from eegdb_client.download.writers.edf_writer import write_edf_from_study
+    from eegdb_client.models import ChannelDef, Event
+
+    path = str(tmp_path / "fractional.edf")
+    channel = ChannelDef("C", 0, 12.25, physical_min=-100, physical_max=100)
+    samples = np.arange(490, dtype=np.int16)
+    write_edf_from_study(path, {"channels": [channel.to_dict()]}, {0: samples},
+                         [Event(onset=200000, duration=100000, code="S1")])
+    with pyedflib.EdfReader(path) as reader:
+        assert reader.getSampleFrequency(0) == 12.25
+        assert reader.getFileDuration() == 40
+        np.testing.assert_array_equal(reader.readSignal(0, digital=True), samples)
+        assert reader.readAnnotations()[0].tolist() == [0.2]
