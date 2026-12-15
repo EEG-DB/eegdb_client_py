@@ -161,6 +161,11 @@ class EEGDBQueryClient:
             values = np.asarray(channel["samples"], dtype=dtype)
             if values.shape != (channel["sample_count"],):
                 raise ValueError(f"unexpected sample count for channel {channel_id}")
+            spans = channel.get("spans")
+            if spans is not None and spans != (
+                [{"start": idx_start, "end": idx_start + len(values)}] if len(values) else []
+            ):
+                raise ValueError("sparse or invalid channel, use query_channels to retain spans")
             arrays[channel_id] = values
         if arrays.keys() != set(ids):
             raise ValueError("response channel IDs differ from requested IDs")

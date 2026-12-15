@@ -317,3 +317,15 @@ def test_batch_read_rejects_invalid_inputs_and_truncated_reply(monkeypatch):
     })
     with pytest.raises(ValueError, match="sample count"):
         client.read_channels_by_index("s", [1])
+
+
+def test_dense_read_rejects_missing_positions(monkeypatch):
+    import pytest
+
+    client = EEGDBQueryClient()
+    monkeypatch.setattr(client, "query_channels", lambda *args, **kwargs: {
+        "channels": [{"channel_id": 0, "data_type": "int16", "sample_count": 2,
+                      "samples": [1, 3], "spans": [{"start": 0, "end": 1}, {"start": 2, "end": 3}]}]
+    })
+    with pytest.raises(ValueError, match="sparse"):
+        client.read_channels_by_index("s", [0])
