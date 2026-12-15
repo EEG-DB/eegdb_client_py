@@ -702,10 +702,22 @@ class EEGDBTCPClient:
         }
 
 
+try:
+    from google_crc32c import value as _native_crc32c
+except ImportError:
+    _native_crc32c = None
+
+
 _CRC32C_TABLE: Optional[Tuple[int, ...]] = None
 
 
 def _crc32c(data: bytes) -> int:
+    if _native_crc32c is not None:
+        return _native_crc32c(data)
+    return _python_crc32c(data)
+
+
+def _python_crc32c(data: bytes) -> int:
     global _CRC32C_TABLE
     if _CRC32C_TABLE is None:
         polynomial = 0x82F63B78
@@ -720,6 +732,7 @@ def _crc32c(data: bytes) -> int:
     for value in data:
         crc = _CRC32C_TABLE[(crc ^ value) & 0xFF] ^ (crc >> 8)
     return crc ^ 0xFFFFFFFF
+
 
 def _check_page(batch, study_id, channel_id, data_type, start, count):
     if (batch.study_id, batch.channel_id, batch.data_type, batch.start_index) != (

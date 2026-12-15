@@ -13,6 +13,7 @@ from eegdb_client.transport.tcp_client import (
     EEGDBTCPClient,
     TCPError,
     _crc32c,
+    _python_crc32c,
 )
 
 
@@ -142,6 +143,8 @@ class ProtobufFrameTests(unittest.TestCase):
 
     def test_crc32c_known_vector(self) -> None:
         self.assertEqual(_crc32c(b"123456789"), 0xE3069283)
+        for data in (b"", b"123456789", bytes(range(256)) * 257):
+            self.assertEqual(_crc32c(data), _python_crc32c(data))
 
     def test_go_golden_frames_are_byte_identical(self) -> None:
         fixture_path = (
