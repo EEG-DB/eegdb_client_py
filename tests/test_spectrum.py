@@ -71,6 +71,13 @@ def test_analysis_gui_draws_both_panels(monkeypatch):
     panel.channel.setCurrentIndex(1)
     panel.canvas.draw()
     assert len(panel.figure.axes) == 3
+    generation = page._generation
+    parent.client = object()
+    page.set_connected(True)
+    assert page._generation > generation
+    assert panel.result is None and not page.study.text()
+    page.open_study("two", channel_id=1, start_index=20, end_index=1024)
+    assert page.channels.text() == "1" and page.start.text() == "20" and page.end.text() == "1024"
     page.set_connected(False)
     assert panel.result is None and not page.study.text()
     parent.close()

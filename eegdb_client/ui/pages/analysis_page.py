@@ -38,7 +38,7 @@ class AnalysisPage(QWidget):
         self.setObjectName("analysisPage")
         self.host = window
         self._generation = 0
-        self._connected = False
+        self._source = None
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 20, 28, 16)
         root.addWidget(SubtitleLabel("Signal analysis"))
@@ -76,15 +76,23 @@ class AnalysisPage(QWidget):
         root.addWidget(self.status)
 
     def set_connected(self, connected):
-        if self._connected and not connected:
+        source = getattr(self.host, "client", self.host) if connected else None
+        if self._source is not None and self._source is not source:
             self.clear()
             self.study.clear()
-        self._connected = connected
+        self._source = source
         self.setEnabled(connected and not self.host.is_busy())
 
-    def open_study(self, study_id):
+    def open_study(self, study_id, *, channel_id=None, start_index=None, end_index=None):
         self.clear()
         self.study.setText(str(study_id))
+        for field, value in (
+            (self.channels, channel_id),
+            (self.start, start_index),
+            (self.end, end_index),
+        ):
+            if value is not None:
+                field.setText(str(value))
 
     def clear(self):
         self._generation += 1
