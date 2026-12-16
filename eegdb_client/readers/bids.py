@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
@@ -17,12 +18,23 @@ _ENTITY_RE = re.compile(r"(?:^|_)(sub|ses|task|run|acq)-([^_]+)")
 class BIDSRecording:
     path: Path
     attrs: StudyAttrs
+    dataset: str = ""
+    reference: str = ""
+
+    def import_attributes(self):
+        custom = dict(self.attrs.custom)
+        if self.dataset:
+            custom["bids_dataset"] = self.dataset
+        if self.reference:
+            custom["bids_reference"] = self.reference
+        return replace(self.attrs, custom=custom)
 
 
 def discover_bids_recordings(root: str | Path) -> list[BIDSRecording]:
     root_path = Path(root).expanduser().resolve()
     if not (root_path / "dataset_description.json").is_file():
         raise ValueError(f"not a BIDS dataset (missing dataset_description.json): {root_path}")
+    description = json.loads((root_path / "dataset_description.json").read_text(encoding="utf-8-sig"))
     recordings = []
     for path in sorted(root_path.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in _PRIMARY_EXTENSIONS:
@@ -37,9 +49,13 @@ def discover_bids_recordings(root: str | Path) -> list[BIDSRecording]:
             for key, value in entities.items()
             if key in {"sub", "run", "acq"}
         }
+        sidecar = path.with_suffix(".json")
+        meta = json.loads(sidecar.read_text(encoding="utf-8-sig")) if sidecar.is_file() else {}
         recordings.append(
             BIDSRecording(
                 path=path,
+                dataset=str(description.get("Name") or ""),
+                reference=str(meta.get("EEGReference") or ""),
                 attrs=StudyAttrs(
                     paradigm=entities.get("task", ""),
                     session=entities.get("ses", ""),
@@ -60,10 +76,20 @@ def attach_bids_events(source: SourceFile, recording_path: str | Path) -> Source
         for row in csv.DictReader(handle, delimiter="\t"):
             try:
                 onset = int(round(float(row.get("onset", "0")) * 1_000_000))
-                duration = int(round(float(row.get("duration", "0") or 0) * 1_000_000))
+                unknown = row.get("duration") == "n/a"
+                duration = 0 if unknown else int(round(float(row.get("duration", "0") or 0) * 1_000_000))
             except ValueError as exc:
                 raise ValueError(f"invalid BIDS event timing in {events_path}") from exc
             code = row.get("trial_type") or row.get("value") or "event"
+            if row.get("eegdb_event"):
+                extra = json.loads(row["eegdb_event"])
+                if not isinstance(extra, dict):
+                    raise ValueError(f"invalid EEGDB event in {events_path}")
+                event = Event.from_dict(dict(extra, onset_us=onset, duration_us=duration))
+                if unknown:
+                    event.attributes["duration_unknown"] = "true"
+                events.append(event)
+                continue
             events.append(
                 Event(
                     onset=onset,
@@ -80,5 +106,7 @@ def attach_bids_events(source: SourceFile, recording_path: str | Path) -> Source
                     },
                 )
             )
+            if unknown:
+                events[-1].attributes["duration_unknown"] = "true"
     source.events = events
     return source

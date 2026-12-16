@@ -5,6 +5,7 @@ import json
 
 from .migrate import migrate_study
 from .selection import export_range
+from .bids import assign_bids, export_bids, list_bids
 
 
 def register_commands(sub, client_factory):
@@ -52,3 +53,36 @@ def register_commands(sub, client_factory):
         bounds.add_argument("--" + bound, type=int, help="sample index")
         bounds.add_argument("--" + bound + "-us", type=int, help="microseconds since recording start")
     p.set_defaults(func=selected)
+
+    def bids_list(args):
+        with client_factory(args) as client:
+            print(json.dumps(list_bids(client, args.dataset), ensure_ascii=False))
+
+    def assign(args):
+        with client_factory(args) as client:
+            print(json.dumps(assign_bids(client, args.study_id, dataset=args.dataset,
+                                         subject=args.subject, session=args.session, task=args.task,
+                                         run=args.run, acquisition=args.acquisition), ensure_ascii=False))
+
+    def bids_export(args):
+        with client_factory(args) as client:
+            print(export_bids(client, args.study_ids, args.output_dir, name=args.name,
+                              reference=args.reference, line_frequency=args.line_frequency))
+
+    p = sub.add_parser("bids-list", help="List study BIDS entities and dataset assignments")
+    p.add_argument("--dataset")
+    p.set_defaults(func=bids_list)
+    p = sub.add_parser("bids-assign", help="Set EEG BIDS entities for a study")
+    p.add_argument("study_id")
+    for field in ("dataset", "subject", "task"):
+        p.add_argument("--" + field, required=True)
+    for field in ("session", "acquisition", "run"):
+        p.add_argument("--" + field, default="")
+    p.set_defaults(func=assign)
+    p = sub.add_parser("bids-export", help="Export EEG studies into a new BIDS directory")
+    p.add_argument("study_ids", nargs="+")
+    p.add_argument("-o", "--output-dir", required=True)
+    p.add_argument("--name", required=True)
+    p.add_argument("--reference", default="")
+    p.add_argument("--line-frequency", type=int, choices=[50, 60])
+    p.set_defaults(func=bids_export)

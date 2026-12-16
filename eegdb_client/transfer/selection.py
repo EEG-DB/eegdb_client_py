@@ -71,6 +71,29 @@ def _intersects(row, channels, left_us, right_us):
                 and row.get("end_time_us", 0) > left_us)
 
 
+def read_arrays(client, study_id, selected, base, maps, on_progress=None):
+    data = {}
+    for i, channel in enumerate(selected):
+        cid = channel["channel_id"]
+        count = channel["valid_count"]
+        dtype = numpy_dtype(channel["data_type"])
+        if not count:
+            data[cid] = np.empty(0, dtype=dtype)
+            continue
+        packed = np.memmap(base / f"channel-{i}", dtype=dtype, mode="w+", shape=count)
+        maps.callback(packed._mmap.close)
+        data[cid] = packed
+        offset = 0
+        for a, b in channel["spans"]:
+            for index in range(a, b, 65536):
+                n = min(65536, b - index)
+                packed[offset:offset + n] = _samples(client, study_id, channel, index, n)
+                offset += n
+        if on_progress:
+            on_progress(f"Read channel {cid}", (i + 1) / len(selected) * 0.9)
+    return data
+
+
 def export_range(client, study_id, output, *, start, end, channels=None, time_us=False,
                  on_progress=None):
     """Export [start,end) in sample indices or recording-relative microseconds.
@@ -107,25 +130,7 @@ def export_range(client, study_id, output, *, start, end, channels=None, time_us
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory, ExitStack() as maps:
         base = Path(directory)
-        data = {}
-        for i, channel in enumerate(selected):
-            cid = channel["channel_id"]
-            count = channel["valid_count"]
-            dtype = numpy_dtype(channel["data_type"])
-            if not count:
-                data[cid] = np.empty(0, dtype=dtype)
-                continue
-            packed = np.memmap(base / f"channel-{i}", dtype=dtype, mode="w+", shape=count)
-            maps.callback(packed._mmap.close)
-            data[cid] = packed
-            offset = 0
-            for a, b in channel["spans"]:
-                for index in range(a, b, 65536):
-                    n = min(65536, b - index)
-                    packed[offset:offset + n] = _samples(client, study_id, channel, index, n)
-                    offset += n
-            if on_progress:
-                on_progress(f"Read channel {cid}", (i + 1) / len(selected) * 0.9)
+        data = read_arrays(client, study_id, selected, base, maps, on_progress)
         staged = str(base / ("selection_raw" + fmt))
         if fmt == ".npz":
             marks = query_for(client).query_quality(study_id)["annotations"] or []

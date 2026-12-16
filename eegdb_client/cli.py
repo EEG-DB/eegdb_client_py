@@ -138,7 +138,7 @@ def cmd_import_bids(args: argparse.Namespace) -> None:
     failures = []
     for index, recording in enumerate(recordings, 1):
         print(f"[{index}/{len(recordings)}] {recording.path}")
-        attrs = recording.attrs
+        attrs = recording.import_attributes()
         attrs.lab = args.lab
         attrs.device_type = args.device
         try:

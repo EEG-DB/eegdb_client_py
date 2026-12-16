@@ -2,11 +2,12 @@
 
 from PyQt6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QPlainTextEdit,
-    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QAbstractItemView,
 )
 from qfluentwidgets import LineEdit, PrimaryPushButton, ProgressBar, PushButton, SubtitleLabel
 
 from ...transfer.migrate import migrate_study
+from ...transfer.bids import list_bids, assign_bids, export_bids
 from ...transfer.selection import export_range
 from ...transport import EEGDBStorageClient, EEGDBTCPClient
 from ..workers import Worker
@@ -27,6 +28,7 @@ class TransferPage(QWidget):
         root.addWidget(self.tabs)
         self._migration_tab()
         self._selection_tab()
+        self._bids_tab()
         self.progress = ProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -78,7 +80,9 @@ class TransferPage(QWidget):
         line.addWidget(button)
 
         def choose():
-            if kind == "folder":
+            if kind == "dataset":
+                path, _ = QFileDialog.getSaveFileName(self, "New dataset directory", field.text())
+            elif kind == "folder":
                 path = QFileDialog.getExistingDirectory(self, "Select directory")
             else:
                 path, _ = QFileDialog.getSaveFileName(self, "Choose file", field.text(), kind)
@@ -101,6 +105,12 @@ class TransferPage(QWidget):
             self.right.clear()
             self.filename.clear()
             self.manifest.clear()
+            self.bids_table.setRowCount(0)
+            for field in self.entities.values():
+                field.clear()
+            self.reference.clear()
+            self.line_frequency.setCurrentIndex(0)
+            self.dataset_path.clear()
             self.output.clear()
             self.password.clear()
             self.progress.setValue(0)
@@ -139,7 +149,7 @@ class TransferPage(QWidget):
 
         self._start(job)
 
-    def _start(self, job):
+    def _start(self, job, result=None):
         if self._window.is_busy():
             return
         self._window.set_busy(True)
@@ -147,7 +157,10 @@ class TransferPage(QWidget):
         self.output.setPlainText("Working…")
         worker = Worker(job)
         worker.progress.connect(self._progress)
-        worker.finished_ok.connect(self._done)
+        if result is None:
+            worker.finished_ok.connect(self._done)
+        else:
+            worker.finished_value.connect(result)
         worker.failed.connect(self._failed)
         self._window.start_worker(worker)
 
@@ -210,5 +223,108 @@ class TransferPage(QWidget):
         def job(on_progress):
             return export_range(client, study_id, filename, start=start, end=end, time_us=time_us,
                                 channels=ids, on_progress=on_progress)
+
+        self._start(job)
+
+    def _bids_tab(self):
+        page = QWidget()
+        self.tabs.addTab(page, "BIDS EEG")
+        layout = QVBoxLayout(page)
+        actions = QHBoxLayout()
+        refresh = PushButton("List studies")
+        refresh.clicked.connect(self._list_bids)
+        actions.addWidget(refresh)
+        save = PushButton("Save entities for one study")
+        save.clicked.connect(self._save_entities)
+        actions.addWidget(save)
+        layout.addLayout(actions)
+
+        self.entities = {field: LineEdit() for field in
+                         ("dataset", "subject", "session", "task", "acquisition", "run")}
+        labels = ["Study ID", "Name", *[key.title() for key in self.entities]]
+        self.bids_table = QTableWidget(0, len(labels))
+        self.bids_table.setHorizontalHeaderLabels(labels)
+        self.bids_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.bids_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.bids_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.bids_table.itemSelectionChanged.connect(self._bids_selection)
+        layout.addWidget(self.bids_table, 1)
+        for group in (("dataset", "subject", "task"), ("session", "acquisition", "run")):
+            fields = QHBoxLayout()
+            for key in group:
+                field = self.entities[key]
+                field.setPlaceholderText(key.title())
+                field.setToolTip(key.title())
+                fields.addWidget(field)
+            layout.addLayout(fields)
+        form = QFormLayout()
+        self.dataset_path, self.reference = LineEdit(), LineEdit()
+        self.reference.setPlaceholderText("Use imported reference or n/a when blank")
+        self.line_frequency = QComboBox()
+        self.line_frequency.addItems(["n/a", "50", "60"])
+        form.addRow("EEG reference", self.reference)
+        form.addRow("Power line (Hz)", self.line_frequency)
+        self.dataset_path.setPlaceholderText("New dataset directory")
+        form.addRow("Output", self._browse(self.dataset_path, "dataset"))
+        layout.addLayout(form)
+        export = PrimaryPushButton("Export selected recordings")
+        export.clicked.connect(self._export_bids)
+        layout.addWidget(export)
+
+    def _list_bids(self):
+        client = self._window.require_client()
+        if client is not None:
+            self._start(lambda on_progress: list_bids(client), self._show_bids)
+
+    def _show_bids(self, rows):
+        self.bids_table.setRowCount(0)
+        self.bids_table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, key in enumerate(("study_id", "name", *self.entities)):
+                self.bids_table.setItem(i, j, QTableWidgetItem(str(row[key])))
+        self.bids_table.resizeColumnsToContents()
+        self._done(f"{len(rows)} studies. Select one to edit or multiple to export.")
+
+    def _selected_rows(self):
+        return [idx.row() for idx in self.bids_table.selectionModel().selectedRows()]
+
+    def _bids_selection(self):
+        selected = self._selected_rows()
+        if len(selected) == 1:
+            i = selected[0]
+            self.study.setText(self.bids_table.item(i, 0).text())
+            for j, field in enumerate(self.entities.values(), 2):
+                field.setText(self.bids_table.item(i, j).text())
+
+    def _save_entities(self):
+        client = self._window.require_client()
+        rows = self._selected_rows()
+        if client is None or len(rows) != 1:
+            self.output.setPlainText("Select one recording to edit.")
+            return
+        sid = self.bids_table.item(rows[0], 0).text()
+        values = {key: field.text().strip() for key, field in self.entities.items()}
+
+        def job(on_progress):
+            assign_bids(client, sid, **values)
+            return list_bids(client)
+
+        self._start(job, self._show_bids)
+
+    def _export_bids(self):
+        client = self._window.require_client()
+        ids = [self.bids_table.item(i, 0).text() for i in self._selected_rows()]
+        path = self.dataset_path.text().strip()
+        name = self.entities["dataset"].text().strip()
+        if client is None or not ids or not path or not name:
+            self.output.setPlainText("Choose recordings, a dataset name and a new directory.")
+            return
+        reference = self.reference.text().strip()
+        line = self.line_frequency.currentText()
+
+        def job(on_progress):
+            return export_bids(client, ids, path, name=name, reference=reference,
+                               line_frequency=None if line == "n/a" else int(line),
+                               on_progress=on_progress)
 
         self._start(job)
