@@ -16,3 +16,33 @@ history = a.history(set_id)
 ```
 
 `revise` 接收全量标注列表。保留服务端生成的 `label_id` 能追踪同一标注的变化。并发编辑时，基于过期版本保存会抛出 HTTP 409，请重新读取、比较和合并。已发布版本固定，后续新草稿仅本人可见。`get(set_id)` 默认读取最新可见版本。复现实验应显式记录 `set_id` 和已发布的 `revision`。此功能使用 HTTP 服务和账户权限。
+
+## 多人盲标
+
+`review_client`、`first_client`、`second_client` 分别使用复核人和两位标注人的写权限账户。两位标注人的登录名分别是 `ann-one` 和 `ann-two`。下例按各自执行次序列出调用。
+
+```python
+reviewer = Annotations(review_client, study_id)
+task_id = reviewer.create_task("标记眨眼", ["ann-one", "ann-two"])["task_id"]
+
+first = Annotations(first_client, study_id)
+second = Annotations(second_client, study_id)
+first.submit(task_id, [{"label": "blink", "start_us": 0, "end_us": 200_000}])
+second.submit(task_id, [{"label": "blink", "start_us": 0, "end_us": 180_000}])
+
+task = reviewer.get_task(task_id)
+assert task["status"] == "ready"
+for submission in task["submissions"]:
+    print(submission["annotator"], submission["labels"])
+
+# 复核人检查两份标注及波形后作出决定。
+reviewer.review(
+    task_id,
+    [{"label": "blink", "start_us": 0, "end_us": 180_000}],
+    note="两人都标记了眨眼，复核后确认结束时间为 180 ms",
+)
+consensus = reviewer.publish_consensus(task_id)
+print(consensus["set_id"], consensus["revision"])
+```
+
+使用 `list_tasks()` 找到自己参与的任务。标注人只能读取自己的提交，每人仅能提交一次。复核人在全员提交后才能查看所有标签。允许提交空数组表示没有匹配区间。复核和发布均只能执行一次。发布只公开最终共识标注，原始提交继续隔离。盲标期间请勿将个人草稿另行发布。

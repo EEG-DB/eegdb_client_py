@@ -17,7 +17,7 @@ def annotation_client():
         requests.append(
             (request.method, request.full_url, json.loads(request.data) if request.data else None)
         )
-        return BytesIO(b'{"versions": [{"revision": 1}]}')
+        return BytesIO(b'{"versions": [{"revision": 1}], "tasks": [{"task_id": "t"}]}')
 
     return client, requests, patch.object(client, "_open", capture)
 
@@ -41,4 +41,28 @@ def test_annotation_revision_requests():
         ("POST", base + "/x/publish", {"revision": 2}),
         ("GET", base + "/x?revision=1", None),
         ("GET", base + "?set_id=x", None),
+    ]
+
+
+def test_annotation_task_requests():
+    client, requests, capture = annotation_client()
+    a = Annotations(client, "s")
+    labels = [{"label": "blink", "start_us": 0, "end_us": 5000}]
+    base = "https://127.0.0.1:8080/api/v1/databases/lab%201/studies/s/annotation-tasks"
+    with capture:
+        with pytest.raises(TypeError):
+            a.create_task("mark", "one")
+        a.create_task("mark", ("one", "two"))
+        assert a.list_tasks() == [{"task_id": "t"}]
+        a.get_task("t")
+        a.submit("t", [])
+        a.review("t", iter(labels), note="agreed")
+        a.publish_consensus("t")
+    assert requests == [
+        ("POST", base, {"name": "mark", "annotators": ["one", "two"]}),
+        ("GET", base, None),
+        ("GET", base + "/t", None),
+        ("POST", base + "/t/submit", {"labels": []}),
+        ("POST", base + "/t/review", {"labels": labels, "note": "agreed"}),
+        ("POST", base + "/t/publish", None),
     ]

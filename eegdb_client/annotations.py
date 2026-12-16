@@ -22,6 +22,7 @@ class Annotations:
         self.client = client
         self.study = f"/api/v1/studies/{_segment(study_id)}"
         self.sets = self.study + "/annotation-sets"
+        self.tasks = self.study + "/annotation-tasks"
 
     def create(self, name, labels):
         """Create revision 1. Label times are relative to recording start, in µs."""
@@ -49,3 +50,36 @@ class Annotations:
         return self.client._request(
             "POST", f"{self.sets}/{_segment(set_id)}/publish", body={"revision": revision}
         )
+
+    def create_task(self, name, annotators):
+        """The signed-in reviewer assigns at least two other writers."""
+        if isinstance(annotators, str):
+            raise TypeError("annotators must be a collection of usernames")
+        return self.client._request(
+            "POST", self.tasks, body={"name": name, "annotators": list(annotators)}
+        )
+
+    def list_tasks(self):
+        return self.client._request("GET", self.tasks)["tasks"]
+
+    def get_task(self, task_id):
+        """Includes only the submissions visible to the authenticated account."""
+        return self.client._request("GET", f"{self.tasks}/{_segment(task_id)}")
+
+    def submit(self, task_id, labels):
+        """Submit once as the assigned annotator. An empty list is a valid vote."""
+        return self.client._request(
+            "POST", f"{self.tasks}/{_segment(task_id)}/submit", body={"labels": list(labels)}
+        )
+
+    def review(self, task_id, labels, *, note: str):
+        """Record the reviewer's decision after all annotators have submitted."""
+        return self.client._request(
+            "POST",
+            f"{self.tasks}/{_segment(task_id)}/review",
+            body={"labels": list(labels), "note": note},
+        )
+
+    def publish_consensus(self, task_id):
+        """Publish only the adjudicated labels, returning the frozen set and revision."""
+        return self.client._request("POST", f"{self.tasks}/{_segment(task_id)}/publish")
