@@ -130,3 +130,58 @@ def test_npz_event_metadata_without_pickle(tmp_path):
         assert data["event_trial_id"].tolist() == ["S1", ""]
         assert data["event_confidence"].tolist() == [0.75, 0]
         assert [json.loads(a) for a in data["event_attributes_json"]] == [e.attributes for e in events]
+
+
+def test_float_voltage_calibration_roundtrip(tmp_path):
+    from eegdb_client.download.writers.edf_writer import write_edf_from_study
+    from eegdb_client.models import ChannelDef, DT_FLOAT32
+
+    expected_uv = np.array([-6.78, 0, 5.32])
+    volts = (expected_uv * 1e-6).astype(np.float32)
+    channel = ChannelDef("Cz", 0, 3, data_type=DT_FLOAT32, unit="V",
+                         physical_min=float(volts.min()), physical_max=float(volts.max()))
+    for ext in ("edf", "bdf"):
+        filename = str(tmp_path / f"float.{ext}")
+        write_edf_from_study(filename, {"channels": [channel.to_dict()]}, {0: volts}, [], ext)
+        with pyedflib.EdfReader(filename) as reader:
+            assert reader.getPhysicalDimension(0) == "uV"
+            np.testing.assert_allclose(reader.readSignal(0), expected_uv, atol=0.0001)
+
+
+def test_unrepresentable_float_range_rejected(tmp_path):
+    import pytest
+    from eegdb_client.download.writers.edf_writer import write_edf_from_study
+    from eegdb_client.models import ChannelDef, DT_FLOAT64
+
+    channel = ChannelDef("Cz", 0, 3, data_type=DT_FLOAT64, unit="V",
+                         physical_min=-1e10, physical_max=1e10)
+    with pytest.raises(ValueError, match="header width"):
+        write_edf_from_study(str(tmp_path / "large.edf"), {"channels": [channel.to_dict()]},
+                             {0: np.zeros(3)}, [])
+
+
+def test_download_does_not_publish_bad_edf_readback(tmp_path, monkeypatch):
+    import pytest
+    from eegdb_client.download.fetcher import download_study
+    from eegdb_client.models import ChannelDef, DT_FLOAT32
+
+    channel = ChannelDef("Cz", 0, 3, data_type=DT_FLOAT32, unit="V",
+                         physical_min=-1e-5, physical_max=1e-5)
+    samples = np.array([-1e-5, 0, 1e-5], dtype=np.float32)
+
+    class Client:
+        def get_study(self, study_id):
+            return {"channels": [dict(channel.to_dict(), spans=[(0, 3)], valid_count=3)]}
+
+        def read_batch(self, study_id, channel_id, data_type, start, count):
+            return start, samples[start:start + count]
+
+        def read_events(self, study_id):
+            return []
+
+    monkeypatch.setattr(pyedflib.EdfReader, "readSignal", lambda *args, **kwargs: np.zeros(3))
+    target = tmp_path / "export.edf"
+    target.write_bytes(b"previous")
+    with pytest.raises(OSError, match="quantization"):
+        download_study(Client(), "s", str(target))
+    assert target.read_bytes() == b"previous"

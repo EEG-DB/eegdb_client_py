@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from fractions import Fraction
 from math import gcd, isclose, lcm
 from typing import Any, Dict, List
@@ -79,10 +80,11 @@ def write_edf_from_study(
         )
 
         headers = []
+        scales = []
         for ch, spr in zip(channels, per_record):
             if ch.get("data_type") in (DT_FLOAT32, DT_FLOAT64):
-                dig_min = -32768
-                dig_max = 32767
+                limit = 1 << (23 if file_type == "bdf" else 15)
+                dig_min, dig_max = -limit, limit - 1
             else:
                 if ch.get("data_type") == DT_INT24:
                     dig_min = int(ch.get("digital_min", -8388608))
@@ -98,10 +100,15 @@ def write_edf_from_study(
             if phys_max == phys_min or dig_max <= dig_min:
                 raise ValueError("invalid signal calibration")
 
+            unit = str(ch.get("unit", "uV")).replace("µV", "uV").replace("μV", "uV")
+            scale = 1
+            if ch.get("data_type") in (DT_FLOAT32, DT_FLOAT64):
+                unit, scale, phys_min, phys_max = _float_calibration(unit, phys_min, phys_max)
+            scales.append(scale)
             headers.append(
                 {
                     "label": str(ch.get("label", ""))[:16],
-                    "dimension": str(ch.get("unit", "uV"))[:8],
+                    "dimension": unit,
                     "sample_frequency": spr,
                     "physical_min": phys_min,
                     "physical_max": phys_max,
@@ -117,13 +124,13 @@ def write_edf_from_study(
             raise ValueError("EDF cannot represent requested sample rates")
         for record in range(record_count):
             parts = []
-            for ch, header, spr in zip(channels, headers, per_record):
+            for ch, header, spr, scale in zip(channels, headers, per_record, scales):
                 arr = channel_data[ch["channel_id"]]
                 raw = np.asarray(arr[record * spr:(record + 1) * spr])
                 lo, hi = header["digital_min"], header["digital_max"]
                 if ch.get("data_type") in (DT_FLOAT32, DT_FLOAT64):
                     pmin, pmax = header["physical_min"], header["physical_max"]
-                    raw = np.rint((raw.astype(np.float64) - pmin) * ((hi - lo) / (pmax - pmin)) + lo)
+                    raw = np.rint((raw.astype(np.float64) * scale - pmin) * ((hi - lo) / (pmax - pmin)) + lo)
                 if not np.isfinite(raw).all() or raw.min() < lo or raw.max() > hi:
                     raise ValueError("samples outside EDF calibration range")
                 parts.append(raw.astype(np.int32))
@@ -167,6 +174,21 @@ def write_edf_from_study(
                 or round(reader.datarecord_duration * 1e6) != duration_us
                 or list(reader.getNSamples()) != counts):
             raise OSError("EDF clock or sample count changed during export")
+        for i, (ch, header, scale) in enumerate(zip(channels, headers, scales)):
+            pmin, pmax = header["physical_min"], header["physical_max"]
+            if (reader.getPhysicalDimension(i) != header["dimension"]
+                    or not isclose(reader.getPhysicalMinimum(i), pmin, rel_tol=1e-12)
+                    or not isclose(reader.getPhysicalMaximum(i), pmax, rel_tol=1e-12)):
+                raise OSError("EDF calibration changed during export")
+            if ch.get("data_type") in (DT_FLOAT32, DT_FLOAT64):
+                step = (pmax - pmin) / (header["digital_max"] - header["digital_min"])
+                samples = channel_data[ch["channel_id"]]
+                for offset in range(0, len(samples), 65536):
+                    expected = np.asarray(samples[offset:offset + 65536], dtype=np.float64) * scale
+                    actual = reader.readSignal(i, start=offset, n=len(expected))
+                    if (len(actual) != len(expected)
+                            or not np.allclose(actual, expected, rtol=1e-12, atol=step * 0.500001)):
+                        raise OSError("EDF physical samples changed beyond quantization tolerance")
         onsets, durations, labels = reader.readAnnotations()
         if len(labels) != len(events):
             raise OSError("EDF annotation count changed during export")
@@ -175,6 +197,37 @@ def write_edf_from_study(
             if (round(onset * 1e6) != event.onset or label != (event.description or event.code)
                     or (-1 if length < 0 else round(length * 1e6)) != expected):
                 raise OSError("EDF annotation changed during export")
+
+
+def _float_calibration(unit, low, high):
+    """Choose fixed-point EDF limits before converting physical samples to integers."""
+    if not np.isfinite([low, high]).all() or high <= low:
+        raise ValueError("invalid floating point calibration")
+    units = {"V": 0, "mV": 3, "uV": 6}
+    exponent = 0
+    if unit in units:
+        volts = max(abs(low), abs(high)) / 10 ** units[unit]
+        target = "uV" if volts < 0.001 else "mV" if volts < 1 else "V"
+        exponent = units[target] - units[unit]
+        unit = target
+
+    def limit(value, direction):
+        value = Decimal(str(value)).scaleb(exponent)
+        for places in range(6, -1, -1):
+            rounded = value.quantize(
+                Decimal(1).scaleb(-places), rounding=direction
+            )
+            if len(format(rounded, "f")) <= 8:
+                return float(rounded)
+        raise ValueError("physical range exceeds EDF header width, use NPZ")
+
+    if max(abs(low), abs(high)) * 10 ** exponent >= 1e8:
+        raise ValueError("physical range exceeds EDF header width, use NPZ")
+    minimum, maximum = limit(low, ROUND_FLOOR), limit(high, ROUND_CEILING)
+    # Do not let header rounding increase the quantization step by more than 1%.
+    if maximum - minimum > 1.01 * (high - low) * 10 ** exponent:
+        raise ValueError("physical range loses precision in EDF header, use NPZ")
+    return unit, 10 ** exponent, minimum, maximum
 
 
 def _seconds(us: int) -> bytes:
