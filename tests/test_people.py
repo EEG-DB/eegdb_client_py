@@ -21,3 +21,7 @@ def test_link_and_review():
     )
     registry.undo_merge("m2")
     api._request.assert_called_with("POST", "/api/v1/persons/merges/m2/undo")
+    registry.unlink("s", person_id="p", reason="mistyped")
+    api._request.assert_called_with(
+        "POST", "/api/v1/studies/s/person/unlink", body={"person_id": "p", "reason": "mistyped"}
+    )

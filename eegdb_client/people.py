@@ -30,6 +30,13 @@ class PersonRegistry:
     def lookup(self, study_id):
         return self.client._request("GET", f"/api/v1/studies/{_key(study_id)}/person")
 
+    def unlink(self, study_id, *, person_id: str, reason: str):
+        """Correct an erroneous assignment. Re-link with a verified identifier afterwards."""
+        return self.client._request(
+            "POST", f"/api/v1/studies/{_key(study_id)}/person/unlink",
+            body={"person_id": person_id, "reason": reason},
+        )
+
     def studies(self, person_id):
         return self.client._request("GET", f"/api/v1/persons/{_key(person_id)}/studies")
 
