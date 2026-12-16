@@ -60,6 +60,8 @@ def test_analysis_gui_draws_both_panels(monkeypatch):
     pytest.importorskip("qfluentwidgets")
     from eegdb_client.ui.pages.analysis_page import AnalysisPage
 
+    from PyQt6 import sip
+
     app = Qt.QApplication.instance() or Qt.QApplication([])
     parent = Qt.QWidget()
     parent.is_busy = lambda: False
@@ -82,3 +84,5 @@ def test_analysis_gui_draws_both_panels(monkeypatch):
     assert panel.result is None and not page.study.text()
     parent.close()
     app.processEvents()
+    # Dispose widgets before pytest's final GC runs Fluent's destroyed handlers.
+    sip.delete(parent)

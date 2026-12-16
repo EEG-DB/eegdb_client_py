@@ -80,6 +80,8 @@ def test_trial_panel(monkeypatch):
     pytest.importorskip("qfluentwidgets")
     from eegdb_client.ui.pages.analysis_page import AnalysisPage
 
+    from PyQt6 import sip
+
     app = qt.QApplication.instance() or qt.QApplication([])
     parent = qt.QWidget()
     page = AnalysisPage(parent)
@@ -91,3 +93,5 @@ def test_trial_panel(monkeypatch):
     panel.canvas.draw()
     parent.close()
     app.processEvents()
+    # Dispose widgets before pytest's final GC runs Fluent's destroyed handlers.
+    sip.delete(parent)

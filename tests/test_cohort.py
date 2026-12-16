@@ -92,6 +92,8 @@ def test_cohort_gui(monkeypatch, tmp_path):
     from eegdb_client.ui.pages.cohort_page import CohortPage
 
     monkeypatch.setattr("eegdb_client.cohort.user_data_path", lambda *a, **kw: tmp_path)
+    from PyQt6 import sip
+
     app = qt.QApplication.instance() or qt.QApplication([])
     host = qt.QWidget()
     host.client = Catalog()
@@ -110,3 +112,5 @@ def test_cohort_gui(monkeypatch, tmp_path):
     assert page.table.rowCount() == 0 and page.saved.count() == 0
     host.close()
     app.processEvents()
+    # Dispose widgets before pytest's final GC runs Fluent's destroyed handlers.
+    sip.delete(host)
