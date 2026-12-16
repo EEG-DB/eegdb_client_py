@@ -22,6 +22,8 @@ PROTOCOL_VERSION = 1
 FRAME_MAGIC = b"EDB"
 MAX_FRAME_SIZE = 64 << 20
 MAX_READ_BATCH = 65536
+EVENT_PAGE_SIZE = 1024
+EVENT_PAGE_BYTES = 4 << 20
 CONNECT_TIMEOUT = 10
 IO_TIMEOUT = 600
 
@@ -228,17 +230,26 @@ class EEGDBTCPClient:
             raise TCPError(0, f"short write for channel {channel_id} at {start_index}")
 
     def write_events(self, study_id: str, events: List[Event]) -> None:
-        response = self._exchange(
-            protocol.Envelope(
-                write_events_request=protocol.WriteEventsRequest(
-                    study_id=study_id,
-                    events=[self._event_to_proto(event) for event in events],
-                )
-            )
-        )
+        batch = []
+        size = 0
+        for event in events:
+            item = self._event_to_proto(event)
+            item_size = item.ByteSize() + 6
+            if batch and (len(batch) >= EVENT_PAGE_SIZE or size + item_size > EVENT_PAGE_BYTES):
+                self._write_event_page(study_id, batch)
+                batch = []
+                size = 0
+            batch.append(item)
+            size += item_size
+        if batch:
+            self._write_event_page(study_id, batch)
+
+    def _write_event_page(self, study_id: str, events: List[protocol.Event]) -> None:
+        response = self._exchange(protocol.Envelope(
+            write_events_request=protocol.WriteEventsRequest(study_id=study_id, events=events)
+        ))
         if not response.HasField("write_events_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
-
         if response.write_events_response.written != len(events):
             raise TCPError(0, "server did not acknowledge all events")
 
@@ -398,16 +409,26 @@ class EEGDBTCPClient:
         self, study_id: str, filter_json: Optional[Dict[str, Any]] = None
     ) -> List[Event]:
         event_filter = self._event_filter_to_proto(filter_json or {})
-        response = self._exchange(
-            protocol.Envelope(
+        events = []
+        token = ""
+        while True:
+            response = self._exchange(protocol.Envelope(
                 read_events_request=protocol.ReadEventsRequest(
-                    study_id=study_id, filter=event_filter
+                    study_id=study_id, filter=event_filter, page_size=EVENT_PAGE_SIZE,
+                    offset=len(events), transfer_token=token,
                 )
-            )
-        )
-        if not response.HasField("read_events_response"):
-            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
-        return [self._event_from_proto(event) for event in response.read_events_response.events]
+            ))
+            if not response.HasField("read_events_response"):
+                raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+            page = response.read_events_response
+            if token and page.transfer_token != token:
+                raise TCPError(0, "study changed during event read")
+            token = page.transfer_token
+            events.extend(self._event_from_proto(item) for item in page.events)
+            if not page.next_offset:
+                return events
+            if not page.events or not token or page.next_offset != len(events):
+                raise TCPError(0, "invalid event continuation")
 
     def read_channel_all(
         self,

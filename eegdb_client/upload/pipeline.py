@@ -171,11 +171,13 @@ def _upload_source_file(
     if any(positions.get(str(cid), 0) != total for cid, total in totals.items()):
         raise ValueError("incomplete channel upload")
 
-    if source.events and (checkpoint is None or not checkpoint.events_complete):
+    if source.events:
         missing = [replace(event, onset=event.onset + (origin or 0)) for event in source.events]
         if checkpoint is not None:
             existing = client.read_events(study_id)
             missing = _missing_events(missing, existing)
+            if checkpoint.events_complete and missing:
+                raise ValueError("acknowledged events changed since checkpoint")
         if missing:
             client.write_events(study_id, missing)
         if checkpoint is not None:
@@ -196,14 +198,14 @@ def _upload_source_file(
 def _event_key(event) -> tuple:
     return (
         event.event_id,
-        event.type,
+        event.type.strip().lower(),
         event.onset,
         event.duration,
         event.channel_id,
-        event.code,
+        event.code.strip(),
         event.description,
-        event.trial_id,
-        event.source,
+        event.trial_id.strip(),
+        event.source.strip(),
         event.confidence,
         tuple(sorted(event.attributes.items())),
     )

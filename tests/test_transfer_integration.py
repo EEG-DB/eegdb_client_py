@@ -80,3 +80,40 @@ def test_resume_after_lost_reply(transfer_client, tmp_path, monkeypatch):
     finally:
         if created:
             client.delete_study(created[0])
+
+
+@pytest.mark.parametrize("transfer_client", ["tcp"], indirect=True)
+def test_event_pages_resume_after_lost_ack(transfer_client, tmp_path, monkeypatch):
+    from eegdb_client.models import Event
+    from eegdb_client.transport import tcp_client
+
+    client = transfer_client
+    path = tmp_path / "events.edf"
+    path.write_bytes(b"fixture")
+    checkpoint = tmp_path / "events.json"
+    monkeypatch.setattr(tcp_client, "EVENT_PAGE_SIZE", 2)
+    events = [Event(onset=42, code=code, type="marker") for code in [" A ", "A", "A", "B", "C"]]
+
+    def upload():
+        source = SourceFile(str(path), "edf", "events", [ChannelDef("C", 0, 10)],
+                            channel_data={0: np.arange(10, dtype=np.int16)}, events=events)
+        return upload_source_file(client, source, checkpoint_path=checkpoint)
+
+    created = []
+    write = client._write_event_page
+
+    def disconnect(sid, batch):
+        created.append(sid)
+        write(sid, batch)
+        raise ConnectionError("lost event acknowledgement")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_write_event_page", disconnect)
+            with pytest.raises(ConnectionError):
+                upload()
+        assert upload() == created[0]
+        assert [e.code for e in client.read_events(created[0])] == ["A", "A", "A", "B", "C"]
+    finally:
+        if created:
+            client.delete_study(created[0])
