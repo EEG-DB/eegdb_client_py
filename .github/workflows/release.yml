@@ -23,6 +23,8 @@ jobs:
           path: dist/*
 
   standalone:
+    env:
+      EEGDB_REQUIRE_STORAGE: "1"
     strategy:
       matrix:
         include:
@@ -48,10 +50,24 @@ jobs:
           ref: 108fcf10ac83bbe3f35bbe74888831c7214462fa
           path: codec-source
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EEG-DB/eegdb-storage
+          ref: 71545125fc466aa3493e2ba8f7192400333e85ba
+          path: storage-source
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: codec-source/go.mod
-          cache-dependency-path: codec-source/go.sum
+          go-version-file: storage-source/go.mod
+          cache-dependency-path: |
+            codec-source/go.sum
+            storage-source/go.sum
+      - name: Build and install the embedded storage wheel
+        shell: bash
+        run: |
+          python -m pip install "setuptools>=77" wheel
+          python scripts/build_storage_wheel.py storage-source storage-wheels
+          python -m pip install --no-index --no-deps storage-wheels/eegdb_storage-*.whl
       - name: Build native decoder
         working-directory: codec-source
         shell: bash
@@ -89,6 +105,8 @@ jobs:
       - name: Build standalone app (macOS)
         if: runner.os == 'macOS'
         run: ./scripts/build_macos.sh
+      - name: Verify the packaged storage binding and reopen a temporary study
+        run: python scripts/check_storage_bundle.py
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

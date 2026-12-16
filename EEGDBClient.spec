@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
 import sys
+from importlib.metadata import distribution
 from importlib.util import find_spec
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
@@ -60,6 +61,24 @@ if codec_library:
     binaries.append((os.path.abspath(codec_library), "eegdb_client/native"))
 
 
+# Embedded mode is optional for developer builds. Release builds must include
+# the platform wheel, whose loader looks under eegdb_storage/native.
+storage = find_spec("eegdb_storage")
+if storage and storage.origin:
+    name = {"win32": "eegdb-storage.dll", "darwin": "libeegdb-storage.dylib"}.get(sys.platform, "libeegdb-storage.so")
+    library = os.path.join(os.path.dirname(storage.origin), "native", name)
+    if os.path.isfile(library):
+        hiddenimports.append("eegdb_storage")
+        binaries.append((library, "eegdb_storage/native"))
+        package = distribution("eegdb-storage")
+        for path in package.files or ():
+            if path.parent.name == "licenses":
+                datas.append((str(package.locate_file(path)), "THIRD_PARTY_LICENSES/eegdb-storage"))
+    elif os.environ.get("EEGDB_REQUIRE_STORAGE") == "1":
+        raise FileNotFoundError(library)
+elif os.environ.get("EEGDB_REQUIRE_STORAGE") == "1":
+    raise RuntimeError("Install the matching eegdb-storage wheel before packaging")
+
 a = Analysis(
     ['app.py'],
     pathex=[PROJECT_ROOT],
@@ -98,7 +117,7 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    upx_exclude=["eegdb-storage.dll", "eegdbcodec.dll"],
     name='EEGDBClient',
 )
 
