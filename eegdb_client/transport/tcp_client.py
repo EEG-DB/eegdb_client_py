@@ -707,6 +707,9 @@ class EEGDBTCPClient:
                 "ethics_approval": value.attributes.ethics_approval,
                 "custom": dict(value.attributes.custom),
             },
+            **({"source_file": {
+                field.name: field_value for field, field_value in value.source_file.ListFields()
+            }} if value.HasField("source_file") else {}),
             "num_channels": len(value.channels),
             "channels": [
                 {

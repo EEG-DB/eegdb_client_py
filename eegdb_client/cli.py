@@ -13,6 +13,7 @@ from .readers import load_source_file, record_lsl
 from .readers.bids import attach_bids_events, discover_bids_recordings
 from .transport import EEGDBStorageClient, EEGDBTCPClient, TransferClient
 from .upload.pipeline import upload_source_file
+from .transfer.cli import register_commands
 
 logger = logging.getLogger(__package__)
 
@@ -326,6 +327,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_export.set_defaults(func=cmd_export)
 
+    register_commands(sub, _client)
     args = parser.parse_args(argv)
     log_path = configure_logging(verbose=args.verbose, log_file=args.log_file)
     install_exception_hook()
