@@ -69,3 +69,25 @@ class CompressedBatchWireTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_native_archive_frames():
+    import os
+    import struct
+
+    import numpy as np
+    import pytest
+
+    from eegdb_client.codec_local import LocalCodec
+
+    if not os.environ.get("EEGDB_CODEC_LIB"):
+        pytest.skip("set EEGDB_CODEC_LIB for native codec tests")
+    codec = LocalCodec()
+    # Zero residuals at k=0 consume one set bit each in both archive modes.
+    for kind, header in ((4, bytes(3)), (5, bytes(1))):
+        frame = header + bytes([255]) * 32
+        payload = struct.pack("<4sIIB3xII", b"AP16", 256, 1, kind, 256, len(frame)) + frame
+        actual = codec.decode(1, 0x1B, 256, payload)
+        np.testing.assert_array_equal(actual, np.zeros(256, dtype=np.int16))
+        with pytest.raises(RuntimeError):
+            codec.decode(1, 0x1B, 256, payload[:-1])

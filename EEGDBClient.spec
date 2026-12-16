@@ -51,13 +51,13 @@ for package in ('qfluentwidgets',):
 datas += collect_data_files('mne')
 hiddenimports += collect_submodules('mne')
 
-# Local compressed decoding is optional at runtime. Include the native codec
-# and its shared library when its separately-built wheel is installed.
-if find_spec('eegdb_codec') is not None:
-    tmp_ret = collect_all('eegdb_codec')
-    datas += tmp_ret[0]
-    binaries += tmp_ret[1]
-    hiddenimports += tmp_ret[2]
+# Prefer the release build over any codec wheel in the build environment.
+codec_library = os.environ.get("EEGDB_CODEC_LIB")
+if not codec_library and (package := find_spec("eegdb_codec")) and package.origin:
+    name = {"win32": "eegdbcodec.dll", "darwin": "libeegdbcodec.dylib"}.get(sys.platform, "libeegdbcodec.so")
+    codec_library = os.path.join(os.path.dirname(package.origin), name)
+if codec_library:
+    binaries.append((os.path.abspath(codec_library), "eegdb_client/native"))
 
 
 a = Analysis(

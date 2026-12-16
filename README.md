@@ -101,9 +101,9 @@ Uploads are resumable by default. The client checkpoints acknowledged positions 
 
 ### 下载解码
 
-下载默认使用服务端解码。部署方单独提供兼容的 `eegdb_codec` Python 包后，可使用 `--local-decode`。当前 codec 仓库提供 Go API 和 C 解码 ABI。本地解码模式下，`--codec` 可选择 `lz4`、`zstd`、`flac`、`wavpack`、`fast`、`balanced` 或 `smallest`，用于设置服务端批次编码。
+下载默认使用服务端解码。桌面发布包内置解码库。源码运行时可在 codec 仓库执行 `make codec-shared`，将 `EEGDB_CODEC_LIB` 设为生成的动态库绝对路径，再使用 `--local-decode`。本地解码模式下，`--codec` 可选择 `lz4`、`zstd`、`flac`、`wavpack`、`fast`、`balanced` 或 `smallest`，用于设置服务端批次编码。
 
-Downloads use server-side decoding by default. `--local-decode` is available for deployments that supply a compatible `eegdb_codec` Python package separately. The current codec repository ships a Go API and a C decoder ABI. In local-decode mode, `--codec` sets the server batch encoding to one of `lz4`, `zstd`, `flac`, `wavpack`, `fast`, `balanced`, or `smallest`.
+Downloads use server-side decoding by default. Desktop releases bundle the decoder. For source installs, run `make codec-shared` in the codec repository and set `EEGDB_CODEC_LIB` to the absolute shared library path for `--local-decode`. In local-decode mode, `--codec` sets the server batch encoding to one of `lz4`, `zstd`, `flac`, `wavpack`, `fast`, `balanced`, or `smallest`.
 
 支持的上传格式 : `.edf` ,  `.bdf` ,  `.fif` 大脑视觉( `.vhdr` ),EEGLAB(英语: `.set` ),XDF (英语: `.xdf` )和咖喱(Curry) `.cdt` ,  `.ceo` ,  `.dap` ,  `.rs3` ,  `.rs4` ).  `import-bids` 发现 BIDS EEG 录音, 将文件名实体映射为研究属性, 并导入匹配 `events.tsv` 说明。 `upload-lsl` 按名称或类型解析 LSL 流,抓取有界限的片段,并上传为研究.
 
@@ -292,9 +292,9 @@ Windows:
 scripts/build_windows.ps1
 ```
 
-Windows安装器脚本为`scripts/eegdb_client.iss`. 独立应用程序包括在建设时安装可选的`eegdb_codec`轮时的本地解码器;没有它网络下载仍然可用.
+Windows安装器脚本为`scripts/eegdb_client.iss`. 构建独立应用时，可通过 `EEGDB_CODEC_LIB` 指定要打包的本地解码库。
 
-The Windows installer script is `scripts/eegdb_client.iss`. The standalone app includes the native local decoder when the optional `eegdb_codec` wheel is installed at build time; network download remains available without it.
+The Windows installer script is `scripts/eegdb_client.iss`. Set `EEGDB_CODEC_LIB` at build time to bundle the local decoder.
 
 <a id="related"></a>
 

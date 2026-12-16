@@ -42,6 +42,27 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - uses: actions/checkout@v4
+        with:
+          repository: EEG-DB/eegdb-codec
+          ref: bcab3766b5ab859e0a8e9367ffde4ea6da5eec06
+          path: codec-source
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: codec-source/go.mod
+          cache-dependency-path: codec-source/go.sum
+      - name: Build native decoder
+        working-directory: codec-source
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=libeegdbcodec.so ;;
+            Windows) library=eegdbcodec.dll ;;
+            macOS) library=libeegdbcodec.dylib ;;
+          esac
+          CGO_ENABLED=1 go build -buildmode=c-shared -o "$library" ./cmd/eegdb-codec
+          echo "EEGDB_CODEC_LIB=$GITHUB_WORKSPACE/codec-source/$library" >> "$GITHUB_ENV"
       - name: Build standalone app (Linux)
         if: runner.os == 'Linux'
         run: ./scripts/build_linux.sh

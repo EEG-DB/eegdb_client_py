@@ -36,7 +36,7 @@ def download_study(
     """Download a study to a local file.
 
     When ``local_decode`` is True, each batch uses TCP ReadCompressedBatch and is
-    decoded locally via eegdb-codec (requires the eegdb_codec package / shared lib).
+    decoded locally via eegdb-codec (requires the native EEGDB codec library).
     """
     logger.info(
         "download started study_id=%s format=%s local_decode=%s",

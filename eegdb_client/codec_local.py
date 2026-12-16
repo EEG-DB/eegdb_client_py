@@ -1,8 +1,7 @@
 """Local decode helpers for eegdb-codec (current pkg/wire + C ABI).
 
 TCP ReadCompressedBatch returns (algo, compressed_payload). Decoding uses the
-eegdb_codec Python package (ctypes over libeegdbcodec), which mirrors
-pkg/codec.DecodeRaw.
+read-only C ABI exported by libeegdbcodec.
 
 BlockCodec IDs on the wire match Go internal/codec/block.BlockCodec:
   0=lz4, 1=zstd, 2=flac, 3=wavpack, 4=fast, 5=balanced, 6=smallest
@@ -10,6 +9,10 @@ BlockCodec IDs on the wire match Go internal/codec/block.BlockCodec:
 
 from __future__ import annotations
 
+import ctypes
+import os
+from pathlib import Path
+import sys
 from typing import Optional
 
 import numpy as np
@@ -49,29 +52,67 @@ def block_codec_name(codec_id: int) -> str:
     return f"unknown({codec_id})"
 
 
+def _decoder_path() -> Path:
+    if configured := os.environ.get("EEGDB_CODEC_LIB"):
+        return Path(configured)
+    name = {"win32": "eegdbcodec.dll", "darwin": "libeegdbcodec.dylib"}.get(
+        sys.platform, "libeegdbcodec.so"
+    )
+    bundled = Path(__file__).parent / "native" / name
+    if bundled.is_file():
+        return bundled
+    # Source installs may also supply the shared library in a codec wheel.
+    from importlib.util import find_spec
+
+    package = find_spec("eegdb_codec")
+    if package and package.origin:
+        candidate = Path(package.origin).parent / name
+        if candidate.is_file():
+            return candidate
+    raise ImportError("local decoding requires the native library, set EEGDB_CODEC_LIB")
+
+
 class LocalCodec:
-    """Thin wrapper around eegdb_codec.EEGDBCodec."""
+    """Decode directly into an owned NumPy array via the read-only C ABI."""
 
     def __init__(self, library_path: Optional[str] = None):
-        try:
-            from eegdb_codec import EEGDBCodec, CodecError  # type: ignore
-        except ImportError as exc:
-            raise ImportError(
-                "--local-decode requires a separately installed, compatible eegdb_codec package. "
-                "Omit --local-decode to have the server decode download batches."
-            ) from exc
-        self._CodecError = CodecError
-        self._codec = EEGDBCodec(library_path)
+        path = Path(library_path) if library_path else _decoder_path()
+        self._lib = ctypes.CDLL(str(path.resolve(strict=True)))
+        self._lib.EEGDBCodecVersion.argtypes = []
+        self._lib.EEGDBCodecVersion.restype = ctypes.c_uint32
+        if self.version != 2:
+            raise RuntimeError(f"unsupported codec ABI version {self.version}")
+        self._lib.EEGDBCodecAlgoSupported.argtypes = [ctypes.c_uint8, ctypes.c_uint8]
+        self._lib.EEGDBCodecAlgoSupported.restype = ctypes.c_int
+        self._lib.EEGDBCodecDecode.argtypes = [
+            ctypes.c_uint8, ctypes.c_uint8, ctypes.c_int,
+            ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        self._lib.EEGDBCodecDecode.restype = ctypes.c_int
 
     @property
     def version(self) -> int:
-        return self._codec.version()
+        return self._lib.EEGDBCodecVersion()
 
     def supports(self, data_type: int, algo: int) -> bool:
-        return self._codec.supports(data_type, algo)
+        return (0 <= data_type <= 255 and 0 <= algo <= 255
+                and bool(self._lib.EEGDBCodecAlgoSupported(data_type, algo)))
 
     def decode(self, data_type: int, algo: int, sample_count: int, payload: bytes) -> np.ndarray:
-        try:
-            return self._codec.decode(data_type, algo, sample_count, payload)
-        except self._CodecError as exc:
-            raise RuntimeError(str(exc)) from exc
+        from .transport.base import numpy_dtype
+
+        if not self.supports(data_type, algo):
+            raise ValueError(f"unsupported codec type {data_type} or algorithm {algo}")
+        dtype = numpy_dtype(data_type).newbyteorder("<")
+        if not 0 <= sample_count * dtype.itemsize < 2**31 or len(payload) >= 2**31:
+            raise ValueError("invalid native decode size")
+        out = np.empty(sample_count, dtype=dtype)
+        written = ctypes.c_int()
+        code = self._lib.EEGDBCodecDecode(
+            data_type, algo, sample_count, payload, len(payload),
+            out.ctypes.data, out.nbytes, ctypes.byref(written),
+        )
+        if code or written.value != out.nbytes:
+            raise RuntimeError(f"codec decode failed (code {code}, {written.value}/{out.nbytes} bytes)")
+        return out
