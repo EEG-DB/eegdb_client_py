@@ -24,10 +24,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable, Optional
 
-import numpy as np
 
 from ..models import SourceFile, StudyAttrs
-from ..transport.base import TransferClient, numpy_dtype
+from ..transport.base import TransferClient, sample_array
 from .checkpoint import (
     UploadCheckpoint,
     default_checkpoint_path,
@@ -109,9 +108,10 @@ def _upload_source_file(
         checkpoint.validate(source.path, client)
         if checkpoint.schema != schema:
             raise ValueError("source channels or batch duration changed since checkpoint")
-        existing = getattr(client, "get_study_for_download", client.get_study)(checkpoint.study_id)
-        if "transfer_token" in existing:
-            _verify_resume(client, source, checkpoint, existing, totals, steps)
+        existing = client.get_study_for_download(checkpoint.study_id)
+        if not existing.get("transfer_token"):
+            raise ValueError("resume requires verified target coverage and a transfer token")
+        _verify_resume(client, source, checkpoint, existing, totals, steps)
         if source.acquisition_metadata is not None and not existing.get("acquisition_metadata"):
             raise ValueError("MEG checkpoint refers to a Study without acquisition metadata; upload without resume")
         study_id = checkpoint.study_id
@@ -161,9 +161,9 @@ def _upload_source_file(
                 raise ValueError(f"short source read for channel {cid} at {start}")
             client.write_batch(study_id, cid, ch.data_type, start, values)
             positions[str(cid)] = end
-            if checkpoint:
-                checkpoint.save(checkpoint_file)
         if checkpoint:
+            # Persist one complete window. On interruption, _verify_resume
+            # reconciles each channel of the next window against the server.
             checkpoint.next_window = window + 1
             checkpoint.save(checkpoint_file)
         if on_progress:
@@ -223,7 +223,7 @@ def _missing_events(wanted, existing):
     return missing
 
 def _verify_resume(client, source, checkpoint, study, totals, steps):
-    """Check the acknowledged prefix and one possible lost acknowledgement."""
+    """Verify the durable prefix and any channels sent in the interrupted window."""
     study_id = checkpoint.study_id
     channels = {ch["channel_id"]: ch for ch in study["channels"]}
     if set(channels) != set(totals):
@@ -245,7 +245,7 @@ def _verify_resume(client, source, checkpoint, study, totals, steps):
         for start in range(0, count, 65536):
             end = min(start + 65536, count)
             position, values = client.read_batch(study_id, cid, ch.data_type, start, end - start)
-            expected = np.asarray(source.read_channel(cid, start, end), dtype=numpy_dtype(ch.data_type))
+            expected = sample_array(ch.data_type, source.read_channel(cid, start, end))
             if position != start or len(expected) != end - start or values.tobytes() != expected.tobytes():
                 raise ValueError(f"target channel {cid} differs from source at block {start}")
         # The server can have committed the next window before the connection broke.

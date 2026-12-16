@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from eegdb_client.download.fetcher import _download_channel_to_disk
 from eegdb_client.models import DT_INT16, ChannelDef, SourceFile
@@ -152,9 +153,18 @@ def test_upload_resumes_after_last_complete_window(tmp_path: Path):
         port = 8081
         database = "default"
 
-        def get_study(self, study_id):
+        def get_study_for_download(self, study_id):
             assert study_id == "study-1"
-            return {"study_id": study_id}
+            channel = ChannelDef("Cz", 0, 2, DT_INT16)
+            return {"transfer_token": "v1", "channels": [
+                dict(channel.to_dict(), valid_count=2, spans=[(0, 2)]),
+            ]}
+
+        def transfer_token(self, study_id):
+            return "v1"
+
+        def read_batch(self, study_id, cid, data_type, start, count):
+            return start, first.writes[0][2]
 
     resumed = ResumedClient()
     study_id = upload_source_file(
@@ -259,3 +269,61 @@ def test_resume_detects_same_length_overwrite_and_lost_ack(tmp_path):
     client.read_batch = DownloadClient().read_batch
     _verify_resume(client, source, checkpoint, study, {0: 6}, {0: 2})
     assert checkpoint.next_indices == {"0": 4}
+
+
+@pytest.mark.parametrize("failure", ["partial", "lost_ack", "checkpoint"])
+def test_window_checkpoint_recovers_all_committed_channels(tmp_path, monkeypatch, failure):
+    path = tmp_path / "s.edf"
+    path.write_bytes(b"fixture")
+    checkpoint_path = tmp_path / "upload.json"
+    channels = [ChannelDef(str(i), i, i + 2) for i in range(4)]
+    data = {i: np.arange(3 * (i + 2), dtype=np.int16) for i in range(4)}
+    remote = {i: np.empty(0, dtype=np.int16) for i in data}
+    saved = []
+    save = UploadCheckpoint.save
+
+    def save_checkpoint(checkpoint, path):
+        if checkpoint.next_window == 2 and failure == "checkpoint":
+            raise OSError("interrupted")
+        save(checkpoint, path)
+        saved.append(checkpoint.next_window)
+
+    monkeypatch.setattr(UploadCheckpoint, "save", save_checkpoint)
+
+    class Client(UploadClient):
+        def write_batch(self, study_id, cid, data_type, start, values):
+            if failure == "partial" and cid == 2 and start == 4:
+                raise ConnectionError("interrupted")
+            assert start == len(remote[cid])  # no gaps or duplicate writes
+            remote[cid] = np.concatenate((remote[cid], values))
+            if failure == "lost_ack" and cid == 2 and start == 4:
+                raise ConnectionError("interrupted")
+
+        def get_study_for_download(self, study_id):
+            return {"transfer_token": "v1", "channels": [
+                dict(ch.to_dict(), valid_count=len(remote[i]), spans=[(0, len(remote[i]))])
+                for i, ch in enumerate(channels)
+            ]}
+
+        def transfer_token(self, study_id):
+            return "v1"
+
+        def read_batch(self, study_id, cid, data_type, start, count):
+            return start, remote[cid][start:start + count]
+
+    def upload():
+        source = SourceFile(str(path), "edf", "s", channels, channel_data=data)
+        return upload_source_file(Client(), source, batch_seconds=1, checkpoint_path=checkpoint_path)
+
+    with pytest.raises(OSError, match="interrupted"):
+        upload()
+    assert saved == [0, 1]
+    assert UploadCheckpoint.load(checkpoint_path).next_indices == {
+        str(i): i + 2 for i in range(4)
+    }
+    failure = None
+    assert upload() == "study-1"
+    assert saved == [0, 1, 2, 3]
+    assert not checkpoint_path.exists()
+    for cid, values in data.items():
+        np.testing.assert_array_equal(remote[cid], values)

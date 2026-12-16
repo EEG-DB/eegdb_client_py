@@ -86,9 +86,9 @@ unset EEGDB_PASSWORD
 
 Run `eegdb-client --help` for directory, BIDS, LSL, and multi-study export commands.
 
-上传默认支持断点续传。客户端按通道保存服务端确认的下一索引。恢复时逐块核对已写入的样本，目标已被改写时停止上传。对相同文件和目标重试时，会继续使用服务端尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
+上传默认支持断点续传。每个时间窗口上传完毕后，客户端一次保存所有通道的下一索引。恢复时逐块核对已写入的样本，包括上次未完成窗口内各通道的实际写入进度。目标已被改写时停止上传。对相同文件和目标重试时，会继续使用服务端尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
 
-Uploads are resumable by default. The client checkpoints acknowledged positions per channel. On retry, it compares the stored prefix with the source before continuing the same Study. Use `--no-resume` to start without recovery, or `--checkpoint PATH` to choose the single-file upload checkpoint location. `import-dir` continues after individual failures; rerunning the same command resumes incomplete files.
+Uploads are resumable by default. The client saves all channel positions once per completed time window. On retry, it verifies the stored prefix of each channel against the source, including any writes in the interrupted window, before continuing the same Study. Use `--no-resume` to start without recovery, or `--checkpoint PATH` to choose the single-file upload checkpoint location. `import-dir` continues after individual failures; rerunning the same command resumes incomplete files.
 
 ### 下载完整性与时间轴
 
