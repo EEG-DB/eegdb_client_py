@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+from math import ceil, floor
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFormLayout,
     QHBoxLayout,
+    QSpinBox,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -18,8 +23,8 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import BodyLabel, LineEdit, PrimaryPushButton, PushButton, SubtitleLabel
 
 from ..waveform_data import channel_defs, read_window, transform
-from ..waveform_plot import WaveformPlot
-from ..waveform_marks import MarkDialog, read_marks, save_mark
+from ..waveform_plot import Selection, WaveformPlot
+from ..waveform_marks import MarkDialog, origin_us, read_marks, save_mark
 from ..workers import Worker
 
 
@@ -47,6 +52,75 @@ def _button(row, text, slot, primary=False):
     button.clicked.connect(lambda checked=False: slot())
     row.addWidget(button)
     return button
+
+
+def selection_for_mark(view, mark, channel_id, before_ms, after_ms):
+    """Round outwards so a point between samples remains inside the exported interval."""
+    if mark.channel_id is not None and channel_id != mark.channel_id:
+        raise ValueError("Use the marked channel")
+    channel = next((t.channel for t in view.raw if t.channel.id == channel_id), None)
+    if channel is None or min(before_ms, after_ms) < 0:
+        raise ValueError("Choose a visible channel and nonnegative margins")
+    rate = Fraction(str(channel.rate))
+    if mark.kind == "Event":
+        onset = int(mark.data["onset_us"]) - origin_us(view.study)
+        start = onset * rate / 1_000_000
+        stop = (onset + int(mark.data.get("duration_us", 0))) * rate / 1_000_000
+    else:
+        start, stop = mark.data["start_index"], mark.data["end_index"]
+    left = max(0, floor(start - before_ms * rate / 1000))
+    right = max(floor(start) + 1, ceil(stop + after_ms * rate / 1000))
+    if right <= left:
+        raise ValueError("Window falls before recording start")
+    return Selection(channel_id, left, right)
+
+
+class MarkWindowDialog(QDialog):
+    def __init__(self, view, mark, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Select event or quality window")
+        self.view, self.mark = view, mark
+        layout = QFormLayout(self)
+        layout.addRow(BodyLabel(mark.label))
+        self.channel = QComboBox()
+        for trace in view.raw:
+            ch = trace.channel
+            if mark.channel_id in (None, ch.id):
+                self.channel.addItem(f"{ch.label} [{ch.id}] · {ch.rate:g} Hz", ch.id)
+        layout.addRow("Channel", self.channel)
+        self.before = QSpinBox()
+        self.after = QSpinBox()
+        for label, box, margin in [
+            ("Before start", self.before, 200),
+            ("After end", self.after, 800),
+        ]:
+            box.setRange(0, 86_400_000)
+            box.setSuffix(" ms")
+            if mark.start == mark.end:
+                box.setValue(margin)
+            layout.addRow(label, box)
+        self.bounds = BodyLabel("")
+        layout.addRow("Samples", self.bounds)
+        self.channel.currentIndexChanged.connect(self.preview)
+        self.before.valueChanged.connect(self.preview)
+        self.after.valueChanged.connect(self.preview)
+        self.preview()
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def preview(self):
+        self.selection = selection_for_mark(
+            self.view,
+            self.mark,
+            self.channel.currentData(),
+            self.before.value(),
+            self.after.value(),
+        )
+        self.bounds.setText(f"[{self.selection.start}, {self.selection.end})")
 
 
 class WaveformPage(QWidget):
@@ -143,6 +217,7 @@ class WaveformPage(QWidget):
         )
         self.mark_list.activated.connect(self._highlight)
         marks.addWidget(self.mark_list, 1)
+        _button(marks, "Select window…", self._select_mark)
         _button(marks, "Edit", self._edit)
         _button(marks, "Delete", lambda: self._edit(delete=True))
         _button(marks, "Refresh", self._refresh_marks)
@@ -395,7 +470,28 @@ class WaveformPage(QWidget):
             ]
             self._reload(chosen=chosen, offset=0)
 
+    def _select_mark(self):
+        index = self.mark_list.currentIndex() - 1
+        if not self.view or self.study_edit.text().strip() != self.view.study_id or index < 0:
+            self.status.setText("Open the study and choose an event or quality mark first.")
+            return
+        dialog = MarkWindowDialog(self.view, self.plot.marks[index], self)
+        if not dialog.exec():
+            return
+        selection = dialog.selection
+        self.plot.selection = selection
+        self.plot.update()
+        self.cursor_text.setText(
+            f"Ch {selection.channel_id} · [{selection.start}, {selection.end})"
+        )
+        self.status.setText(
+            "The full selection can extend outside this view. Choose Fit selection to inspect it or Export selection to continue."
+        )
+
     def _export(self):
+        if self.view and self.study_edit.text().strip() != self.view.study_id:
+            self.status.setText("Press Open to change study.")
+            return
         if not self.view or not self.plot.selection:
             self.status.setText("Select a sample range to export.")
             return

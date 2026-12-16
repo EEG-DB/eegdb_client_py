@@ -147,3 +147,48 @@ def test_marks_render_on_matching_rows_and_clear_on_disconnect():
     page.set_connected(False)
     assert not page.plot.marks
     host.close()
+
+
+def test_event_window_selection_uses_source_clock_and_export_handoff(monkeypatch):
+    from PyQt6 import sip
+    from types import SimpleNamespace
+    from eegdb_client.ui.pages.waveform_page import MarkWindowDialog, selection_for_mark
+    from eegdb_client.ui.waveform_marks import Mark
+
+    q = Queries()
+    view = read_window(q, "s", start=4, duration=1)
+    quality, event = read_marks(q, view)
+    assert selection_for_mark(view, quality, 2, 0, 0) == Selection(2, 240, 265)
+    assert selection_for_mark(view, event, 0, 250, 500) == Selection(0, 480, 576)
+    assert selection_for_mark(view, event, 0, 0, 0) == Selection(0, 512, 513)
+    point = Mark("Event", 0.000123, 0.000123, None, q.events[0])
+    assert selection_for_mark(view, point, 2, 200, 500) == Selection(2, 0, 33)
+    interval = Mark(
+        "Event", 4, 4.5, None, dict(onset_us=origin + 4_000_000, duration_us=500000, code="X")
+    )
+    assert selection_for_mark(view, interval, 2, 250, 250) == Selection(2, 240, 304)
+    with pytest.raises(ValueError, match="marked channel"):
+        selection_for_mark(view, event, 2, 0, 0)
+
+    host = QWidget()
+    captured = []
+    host.transfer_page = SimpleNamespace(set_selection=lambda *args: captured.append(args))
+    host.switchTo = lambda target: captured.append(target)
+    page = WaveformPage(host)
+    page.study_edit.setText("s")
+    page._display(view)
+    page._set_marks([interval])
+    page.mark_list.setCurrentIndex(1)
+
+    def choose(dialog):
+        dialog.channel.setCurrentIndex(1)
+        dialog.before.setValue(250)
+        dialog.after.setValue(250)
+        return True
+
+    monkeypatch.setattr(MarkWindowDialog, "exec", choose)
+    page._select_mark()
+    assert page.plot.selection == Selection(2, 240, 304)
+    page._export()
+    assert captured == [("s", [2], 240, 304), host.transfer_page]
+    sip.delete(host)
