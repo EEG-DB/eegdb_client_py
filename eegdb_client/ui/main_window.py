@@ -24,6 +24,7 @@ from .pages.analysis_page import AnalysisPage
 from .pages.waveform_page import WaveformPage
 from .pages.browse_page import BrowsePage
 from .pages.cohort_page import CohortPage
+from .pages.maintenance_page import MaintenancePage
 from .pages.connect_page import ConnectPage
 from .pages.quality_page import QualityPage
 from .pages.review_page import ReviewPage
@@ -52,6 +53,7 @@ class MainWindow(FluentWindow):
         self.quality_page = QualityPage(self)
         self.waveform_page = WaveformPage(self)
         self.analysis_page = AnalysisPage(self)
+        self.maintenance_page = MaintenancePage(self)
         self.cohort_page = CohortPage(self)
 
         self.addSubInterface(self.connect_page, FIF.CONNECT, "Connect")
@@ -62,6 +64,7 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.transfer_page, FIF.SYNC, "Transfer")
         self.addSubInterface(self.quality_page, FIF.TILES, "Quality")
         self.addSubInterface(self.review_page, FIF.VIEW, "Review")
+        self.addSubInterface(self.maintenance_page, FIF.SETTING, "Maintenance")
         self.addSubInterface(self.cohort_page, FIF.FILTER, "Cohorts")
 
         self.navigationInterface.addItem(
@@ -166,6 +169,7 @@ class MainWindow(FluentWindow):
         self.transfer_page.set_connected(connected)
         self.browse_page.set_connected(connected)
         self.review_page.set_connected(connected)
+        self.maintenance_page.set_connected(connected)
         self.cohort_page.set_connected(connected)
         self.quality_page.set_connected(connected)
         for page in (self.waveform_page, self.analysis_page):
