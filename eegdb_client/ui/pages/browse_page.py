@@ -207,6 +207,7 @@ class BrowsePage(QWidget):
             lines.append("  (none)")
         self.detail_view.setPlainText("\n".join(lines))
         self._window.review_page.study_edit.setText(str(study["study_id"]))
+        self._window.transfer_page.set_study(study["study_id"])
 
     def _open_selected(self, analysis):
         study = self._selected_study()
