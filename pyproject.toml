@@ -27,6 +27,7 @@ dependencies = [
 gui = ["matplotlib>=3.6", "scipy>=1.10", "PyQt6>=6.6", "PyQt6-Fluent-Widgets>=1.11.0"]
 fast = ["google-crc32c>=1.5"]
 arrow = ["pyarrow>=16"]
+torch = ["torch>=2.2"]
 embedded = ["eegdb-storage"]
 dev = [
   "build>=1.2",

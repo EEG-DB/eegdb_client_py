@@ -167,3 +167,37 @@ def test_long_recording_creates_only_one_index_entry_per_recording():
     assert len(ds._records) == 2
     assert ds[-3]["metadata"]["idx_end"] == 10**10
     assert len(client.posts) == 1
+
+
+def test_torch_adapter_is_optional(monkeypatch):
+    import sys
+    from eegdb_client.torch import TorchWindowDataset
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    client = SnapshotClient()
+    windows = dataset(client)
+    with pytest.raises(ImportError, match=r"eegdb-client\[torch\]"):
+        TorchWindowDataset(windows)
+    assert windows[0]["data"].dtype == np.float32
+
+
+def test_torch_dataloader_reads_batched_windows_and_keeps_ragged_labels():
+    torch = pytest.importorskip("torch")
+    from eegdb_client.torch import TorchWindowDataset, collate_windows
+
+    client = SnapshotClient()
+    client.gap = True
+    client.manifest["members"][2]["labels"] = []
+    windows = TorchWindowDataset(dataset(client, gaps="mask"))
+    loader = torch.utils.data.DataLoader(
+        windows, batch_size=3, sampler=[2, 0, 2, 1], collate_fn=collate_windows
+    )
+    batch, tail = list(loader)
+    assert tuple(batch["data"].shape) == (3, 2, 4)
+    assert batch["data"].dtype == torch.float32
+    assert batch["valid"].dtype == torch.bool
+    assert batch["valid"][0, 0].tolist() == [False, True, True, True]
+    assert [m["study_id"] for m in batch["metadata"]] == ["b", "a", "b"]
+    assert [len(labels) for labels in batch["labels"]] == [0, 2, 0]
+    assert [len(request) for request in client.posts] == [3, 1]
+    assert torch.equal(tail["data"][0], windows[1]["data"])

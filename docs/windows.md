@@ -41,3 +41,22 @@ for batch in dataset.iter_batches(16):
 按原始样本索引从零开始切窗。默认步长为窗长，末尾不足整窗的样本不参与。以最短选中通道的结束位置为上限，内部缺口遵循 `gaps` 选项。`get_batch([2, 0, 2])` 按给定顺序读取，可重复采样。`request_size` 控制每次 HTTP 调用最多包含的窗口数，默认 32。
 
 每个样本含 `data`（float32 物理量）、`valid`（布尔掩码）、`labels` 和 `metadata`。标签包含与窗口时间重叠的全局标注和选中通道的标注。点标注在窗口起点计入、终点不计入。标签仍使用原始录音时间，未裁剪。元数据保留快照版本、划分、受试者代号、记录 ID、索引边界、通道和单位。INT64 触发码请使用 `read_windows` 原样读取。
+
+## 可选 PyTorch 接口
+
+在客户端源码目录执行 `python -m pip install ".[torch]"`。直接使用已有的 PyTorch 环境时无需重复安装。NumPy 窗口读取可独立使用。
+
+```python
+from torch.utils.data import DataLoader
+from eegdb_client.torch import TorchWindowDataset, collate_windows
+
+loader = DataLoader(
+    TorchWindowDataset(dataset), batch_size=16, shuffle=False,
+    collate_fn=collate_windows, num_workers=0,
+)
+for batch in loader:
+    print(batch["data"].shape, batch["valid"].shape)
+    print(batch["metadata"][0], batch["labels"][0])
+```
+
+`data` 和 `valid` 为形状 (批次, 通道, 样本) 的 CPU 张量。前者是 float32，后者是布尔类型。`collate_windows` 按原顺序保留每个窗口的标签列表和元数据，允许各窗口的标签数不同。DataLoader 可通过 `__getitems__` 批量读取打乱或重复的索引，底层仍遵守 `request_size`。窗口含缺口时，下游处理应使用 `valid` 排除补零位置。
