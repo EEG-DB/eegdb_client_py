@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from eegdb_client.analysis import EEGDBTrials, iter_signal_chunks
 
@@ -66,3 +67,36 @@ def test_chunk_reference_generator_is_reused():
 
     list(iter_signal_chunks(ReferencedClient(), "s", [0, 1], references=iter([2, 3]), chunk_samples=2))
     assert seen == [[2, 3]] * 3
+
+
+def test_sparse_chunks_skip_empty_windows_and_intersect_by_absolute_index():
+    class SparseClient(ChunkClient):
+        def query_channels(self, *args, idx_start, **kwargs):
+            if idx_start == 0:
+                return {"channels": []}
+            return {"channels": [
+                {"channel_id": 1, "samples": [20, 21, 24, 25],
+                 "spans": [{"start": 6, "end": 8}, {"start": 10, "end": 12}]},
+                {"channel_id": 0, "samples": [10, 11, 12, 13, 14, 15],
+                 "spans": [{"start": 6, "end": 12}]},
+            ]}
+
+    first, second = iter_signal_chunks(SparseClient(), "s", [0, 1], end=12, chunk_samples=6)
+    assert first.to_pandas().index.tolist() == [6, 7]
+    assert second.to_pandas().index.tolist() == [10, 11]
+    np.testing.assert_array_equal(second.data, [[14, 15], [24, 25]])
+
+
+@pytest.mark.parametrize("spans", [
+    [{"start": 0, "end": 3}],
+    [{"start": 1, "end": 2}, {"start": 1, "end": 2}],
+    [{"start": 3, "end": 5}],
+    None,
+])
+def test_chunk_rejects_ambiguous_or_inconsistent_spans(spans):
+    class BadClient(ChunkClient):
+        def query_channels(self, *args, **kwargs):
+            return {"channels": [{"channel_id": 0, "samples": [1, 2], "spans": spans}]}
+
+    with pytest.raises(ValueError, match="spans"):
+        list(iter_signal_chunks(BadClient(), "s", [0], end=4))

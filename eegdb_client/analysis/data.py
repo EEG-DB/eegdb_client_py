@@ -97,22 +97,60 @@ def iter_signal_chunks(
             references=references,
         )
         channels = response.get("channels") or []
+        if not channels:
+            continue
         by_id = {int(channel["channel_id"]): channel for channel in channels}
-        arrays = [
-            np.asarray(by_id[channel_id].get("samples") or [], dtype=np.float64)
-            for channel_id in channel_ids
-        ]
-        sample_count = min((len(array) for array in arrays), default=0)
-        if sample_count == 0:
-            break
-        yield SignalChunk(
-            study_id=study_id,
-            start_index=chunk_start,
-            end_index=chunk_start + sample_count,
-            channel_ids=channel_ids,
-            data=np.stack([array[:sample_count] for array in arrays]),
-            units=[str(by_id[channel_id].get("unit", "")) for channel_id in channel_ids],
-        )
+        if len(by_id) != len(channels) or by_id.keys() != set(channel_ids):
+            raise ValueError("response channel IDs differ from requested IDs")
+        rows = [by_id[channel_id] for channel_id in channel_ids]
+        segments = [iter(_segments(row, chunk_start, chunk_end)) for row in rows]
+        current = [next(it, None) for it in segments]
+        while all(current):
+            lo = max(span[0] for span in current)
+            hi = min(span[1] for span in current)
+            if lo < hi:
+                yield SignalChunk(
+                    study_id=study_id,
+                    start_index=lo,
+                    end_index=hi,
+                    channel_ids=channel_ids,
+                    data=np.stack([values[lo - start:hi - start] for start, _, values in current]),
+                    units=[str(row.get("unit", "")) for row in rows],
+                )
+            # Only ranges ending here are exhausted. A longer range can
+            # intersect further segments after another channel's gap.
+            for i, (_, stop, _) in enumerate(current):
+                if stop == hi:
+                    current[i] = next(segments[i], None)
+
+
+def _segments(channel, start, end):
+    """Pair packed samples with their absolute half-open index ranges."""
+    samples = channel.get("samples")
+    values = np.asarray([] if samples is None else samples, dtype=np.float64)
+    if values.ndim != 1 or channel.get("sample_count", len(values)) != len(values):
+        raise ValueError("invalid channel sample count")
+    spans = channel.get("spans")
+    if spans is None:
+        if len(values) == 0:
+            return []
+        if len(values) != end - start:
+            raise ValueError("partial channel requires explicit spans")
+        return [(start, end, values)]
+
+    segments = []
+    offset = 0
+    for span in spans:
+        lo, hi = span["start"], span["end"]
+        if not (isinstance(lo, int) and isinstance(hi, int) and start <= lo < hi <= end):
+            raise ValueError("channel spans must be ordered, disjoint and within the window")
+        size = hi - lo
+        segments.append((lo, hi, values[offset:offset + size]))
+        offset += size
+        start = hi
+    if offset != len(values):
+        raise ValueError("channel spans do not match sample count")
+    return segments
 
 
 def read_arrow_table(
