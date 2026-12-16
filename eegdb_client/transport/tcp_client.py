@@ -703,6 +703,7 @@ class EEGDBTCPClient:
                 "ethics_approval": value.attributes.ethics_approval,
                 "custom": dict(value.attributes.custom),
             },
+            "num_channels": len(value.channels),
             "channels": [
                 {
                     "channel_id": channel.channel_id,

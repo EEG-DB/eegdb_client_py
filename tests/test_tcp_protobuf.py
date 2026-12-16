@@ -34,6 +34,13 @@ class RecordingSocket:
 
 
 class ProtobufFrameTests(unittest.TestCase):
+    def test_study_channel_count_matches_definitions(self):
+        study = protocol.Study()
+        self.assertEqual(EEGDBTCPClient._study_to_dict(study)["num_channels"], 0)
+        study.channels.add(channel_id=2)
+        study.channels.add(channel_id=7)
+        self.assertEqual(EEGDBTCPClient._study_to_dict(study)["num_channels"], 2)
+
     def test_update_and_delete_study_messages(self) -> None:
         client = EEGDBTCPClient("localhost", 9000)
         updated = protocol.Study(
