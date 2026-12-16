@@ -22,6 +22,7 @@ class TransferPage(QWidget):
         root.setContentsMargins(32, 20, 32, 20)
         root.addWidget(SubtitleLabel("Transfer & export"))
         self.study = LineEdit()
+        self.study.textChanged.connect(self._reset_study)
         self.study.setPlaceholderText("Source Study ID on the current connection")
         root.addWidget(self.study)
         self.tabs = QTabWidget()
@@ -91,6 +92,18 @@ class TransferPage(QWidget):
 
         button.clicked.connect(choose)
         return line
+
+    def _reset_study(self):
+        for field in (self.channel_ids, self.left, self.right, self.filename, self.manifest):
+            field.clear()
+        self.output.clear()
+        self.progress.setValue(0)
+        rows = self._selected_rows()
+        if rows and (len(rows) != 1 or
+                     self.bids_table.item(rows[0], 0).text() != self.study.text()):
+            self.bids_table.clearSelection()
+            for field in self.entities.values():
+                field.clear()
 
     def set_study(self, study_id):
         self.study.setText(str(study_id))

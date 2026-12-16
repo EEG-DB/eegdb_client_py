@@ -18,6 +18,7 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from ...models import StudyAttrs
 from ...transfer.tasks import Task
 from ..attrs_form import StudyAttrsForm
 
@@ -84,6 +85,7 @@ class UploadPage(QWidget):
         self.upload_btn.setEnabled(enabled)
         self.setEnabled(not busy)
         if not connected:
+            self.attrs_form.set_attrs(StudyAttrs())
             self.file_edit.clear()
             self._paths = []
 

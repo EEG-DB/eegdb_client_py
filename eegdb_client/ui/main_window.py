@@ -110,6 +110,9 @@ class MainWindow(FluentWindow):
     def set_client(self, client: Optional[EEGDBTCPClient | EEGDBStorageClient]) -> None:
         if self._client is not None and client is not self._client:
             self._client.close()
+            self._client = None
+            if client is not None:
+                self._sync_pages()
         self._client = client
         self.browse_page._fill_table([])
         self.review_page.study_edit.clear()

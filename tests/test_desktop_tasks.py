@@ -114,3 +114,35 @@ def test_desktop_stop_and_retry(desktop, tmp_path, monkeypatch):
     idle()
     assert [t.state for t in page.tasks] == ["Cancelled", "Done"]
     assert w.connect_page.disconnect_btn.isEnabled()
+
+
+def test_switch_study_clears_previous_targets(desktop, tmp_path):
+    from eegdb_client.transport import EEGDBStorageClient
+
+    w, idle = desktop
+    browse, review, transfer = w.browse_page, w.review_page, w.transfer_page
+    browse._fill_table([{"study_id": "a"}, {"study_id": "b"}])
+    browse.study_table.selectRow(0)
+    review.start.setValue(128)
+    review.end.setValue(200)
+    review.plot.set_series([1, 2, 3])
+    review.summary.setPlainText("a results")
+    transfer.set_selection("a", [2], 128, 200)
+    transfer.filename.setText("a.npz")
+    transfer.manifest.setText("a.json")
+    browse.study_table.selectRow(1)
+    assert review._selection() == ("b", 0, 0, 4096, "")
+    assert not review.plot._x and not review.summary.toPlainText()
+    assert transfer.study.text() == "b"
+    assert not any(f.text() for f in [transfer.channel_ids, transfer.left, transfer.right,
+                                       transfer.filename, transfer.manifest])
+    browse._fill_table([{"study_id": "c"}, {"study_id": "d"}])
+    assert not browse._selected_studies()
+    w.quality_page.study.setText("old")
+    w.upload_page.file_edit.setText("old.edf")
+    new = EEGDBStorageClient(tmp_path / "different", library_path=os.environ["EEGDB_MEG_TEST_STORAGE_LIB"])
+    new.connect()
+    w.set_client(new)
+    idle()
+    assert not transfer.study.text() and not w.quality_page.study.text()
+    assert not w.upload_page.file_edit.text() and not review.study_edit.text()

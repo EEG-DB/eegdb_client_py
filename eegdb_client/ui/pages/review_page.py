@@ -164,6 +164,21 @@ class ReviewPage(QWidget):
         annotation.addWidget(add_button)
         annotation.addStretch()
         root.addLayout(annotation)
+        self.study_edit.textChanged.connect(self._reset_study)
+        for field in (self.channel, self.start, self.end):
+            field.valueChanged.connect(self._clear_plot)
+        self.event_code.textChanged.connect(self._clear_plot)
+
+    def _clear_plot(self):
+        self.summary.clear()
+        self.plot.set_series([])
+
+    def _reset_study(self):
+        self.channel.setValue(0)
+        self.start.setValue(0)
+        self.end.setValue(4096)
+        self.event_code.clear()
+        self._clear_plot()
 
     def set_connected(self, connected: bool) -> None:
         self.setEnabled(connected and not self._window.is_busy())

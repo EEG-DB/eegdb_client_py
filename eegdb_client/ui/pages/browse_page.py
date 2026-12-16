@@ -85,6 +85,7 @@ class BrowsePage(QWidget):
         self.study_table.setColumnCount(5)
         self.study_table.setHorizontalHeaderLabels(["Study ID", "Name", "Channels", "Samples", "Lab"])
         self.study_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.study_table.setEditTriggers(TableWidget.EditTrigger.NoEditTriggers)
         self.study_table.setBorderVisible(True)
         self.study_table.setBorderRadius(8)
         self.study_table.setSelectionBehavior(TableWidget.SelectionBehavior.SelectRows)
@@ -142,6 +143,10 @@ class BrowsePage(QWidget):
         busy = self._window.is_busy()
         enabled = connected and not busy
         self.setEnabled(enabled)
+        if not connected:
+            self.status.clear()
+            self.search_lab_edit.clear()
+            self.search_paradigm_edit.clear()
         embedded = isinstance(self._window.client, EEGDBStorageClient)
         if embedded:
             self.local_decode_cb.setChecked(False)
@@ -158,6 +163,7 @@ class BrowsePage(QWidget):
         self.set_connected(self._window.is_connected())
 
     def _fill_table(self, studies: list) -> None:
+        self.study_table.clearSelection()
         self._studies = list(studies)
         self.study_table.setRowCount(len(studies))
         for row, s in enumerate(studies):
