@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from copy import deepcopy
 from dataclasses import dataclass
 from fractions import Fraction
 import math
+import operator
 from typing import Iterable, Mapping
+from urllib.parse import quote
 
 import numpy as np
 
@@ -135,3 +139,221 @@ def read_windows(
     if response.get("snapshot_id", "") != snapshot_id or len(response["windows"]) != len(requests):
         raise ValueError("unexpected snapshot or window count")
     return [_window(req, row, snapshot_id) for req, row in zip(requests, response["windows"])]
+
+
+class _Recording:
+    """One index entry per recording. Labels stay on the exact sample clock."""
+
+    def __init__(self, member, selected, rate):
+        self.study_id = member["study_id"]
+        self.subject_id = member["subject_id"]
+        self.ids = tuple(ch["channel_id"] for ch in selected)
+        self.end = min(ch["end_index_exclusive"] for ch in selected)
+        # Compare the rational time of a sample with integer label microseconds
+        # by cross-multiplication. A point covers only its own instant.
+        clock = Fraction(str(rate))
+        self.tick = clock.denominator * 1_000_000
+        self.labels = sorted(
+            (
+                deepcopy(label)
+                for label in member.get("labels") or []
+                if label.get("channel_id") is None or label["channel_id"] in self.ids
+            ),
+            key=lambda label: label["start_us"],
+        )
+        self.starts, self.ends, self.max_ends = [], [], []
+        for label in self.labels:
+            start, end = label["start_us"], label["end_us"]
+            if not 0 <= start <= end:
+                raise ValueError("invalid snapshot label interval")
+            lo = start * clock.numerator
+            hi = max(lo + 1, end * clock.numerator)
+            self.starts.append(lo)
+            self.ends.append(hi)
+            self.max_ends.append(max(hi, self.max_ends[-1] if self.max_ends else 0))
+
+    def labels_in(self, start, end):
+        lo, hi = start * self.tick, end * self.tick
+        left = bisect_right(self.max_ends, lo)
+        right = bisect_left(self.starts, hi)
+        return [deepcopy(self.labels[i]) for i in range(left, right) if self.ends[i] > lo]
+
+
+def _select_channels(member, requested):
+    selected = []
+    for key in requested:
+        field = "label" if isinstance(key, str) else "channel_id"
+        matches = [ch for ch in member["channels"] if ch[field] == key]
+        if len(matches) != 1:
+            raise ValueError(f"missing or ambiguous channel {key!r} in {member['study_id']}")
+        selected.append(matches[0])
+    if len({ch["channel_id"] for ch in selected}) != len(selected):
+        raise ValueError("requested channels must be distinct")
+    return selected
+
+
+class WindowDataset:
+    """Lazy map-style dataset over one split of a frozen manifest.
+
+    Use from_snapshot to load the manifest over HTTP, or pass a previously
+    fetched manifest to the constructor. Indexing a window fetches only that
+    range. get_batch supports random ordering, including duplicate indices.
+    """
+
+    @classmethod
+    def from_snapshot(cls, client: EEGDBQueryClient, snapshot_id: str, **kwargs):
+        if not snapshot_id:
+            raise ValueError("snapshot_id is required")
+        manifest = client._request("GET", f"/api/v1/datasets/{quote(snapshot_id, safe='')}")
+        if manifest.get("snapshot_id") != snapshot_id:
+            raise ValueError("snapshot ID differs from request")
+        return cls(client, manifest, **kwargs)
+
+    def __init__(
+        self,
+        client: EEGDBQueryClient,
+        manifest: Mapping,
+        *,
+        split: str,
+        channels: Iterable[str | int],
+        window_samples: int,
+        stride_samples: int | None = None,
+        gaps: str = "error",
+        request_size: int = 32,
+    ):
+        self.client = client
+        self.snapshot_id = manifest["snapshot_id"]
+        self.version = manifest["version"]
+        if not isinstance(self.snapshot_id, str) or not self.snapshot_id:
+            raise ValueError("snapshot_id is required")
+        if split not in ("train", "validation", "test"):
+            raise ValueError("split must be train, validation or test")
+        self.split = split
+        if isinstance(channels, str):
+            raise ValueError("supply a sequence of channel names or IDs")
+        requested = tuple(channels)
+        if not requested or any(type(key) not in (str, int) for key in requested):
+            raise ValueError("channel names or IDs are required")
+        self.window_samples = operator.index(window_samples)
+        self.stride_samples = (
+            self.window_samples if stride_samples is None else operator.index(stride_samples)
+        )
+        self.request_size = operator.index(request_size)
+        if (
+            min(self.window_samples, self.stride_samples) <= 0
+            or not 1 <= self.request_size <= MAX_WINDOWS
+        ):
+            raise ValueError("positive window, stride and request_size (1 to 256) required")
+        if gaps not in ("error", "mask"):
+            raise ValueError("gaps must be 'error' or 'mask'")
+        self.gaps = gaps
+        self._records = []
+        self._offsets = [0]
+        subjects = {}
+        for member in manifest["members"]:
+            subject, partition = member["subject_id"], member["split"]
+            if not subject or subjects.setdefault(subject, partition) != partition:
+                raise ValueError("missing subject or subject assigned to multiple splits")
+            if partition != split:
+                continue
+            selected = _select_channels(member, requested)
+            rate = float(selected[0]["sample_rate"])
+            if (
+                not math.isfinite(rate)
+                or rate <= 0
+                or any(float(ch["sample_rate"]) != rate for ch in selected)
+            ):
+                raise ValueError("selected channels require one positive sample rate")
+            names = tuple(ch["label"] for ch in selected)
+            units = tuple(ch.get("unit", "") for ch in selected)
+            if self._records and (rate, names, units) != (
+                self.sample_rate,
+                self.channels,
+                self.units,
+            ):
+                raise ValueError("recordings must share sample rate, channel labels and units")
+            self.sample_rate, self.channels, self.units = rate, names, units
+            record = _Recording(member, selected, rate)
+            count = max(0, 1 + (record.end - self.window_samples) // self.stride_samples)
+            self._records.append(record)
+            self._offsets.append(self._offsets[-1] + count)
+        if not self._offsets[-1]:
+            raise ValueError("no full-length windows in the requested split")
+
+    def __len__(self):
+        return self._offsets[-1]
+
+    def _locate(self, index):
+        index = operator.index(index)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        pos = bisect_right(self._offsets, index) - 1
+        record = self._records[pos]
+        start = (index - self._offsets[pos]) * self.stride_samples
+        query = dict(
+            study_id=record.study_id,
+            channels=record.ids,
+            physical=True,
+            idx_start=start,
+            idx_end=start + self.window_samples,
+        )
+        return record, query
+
+    def __getitem__(self, index):
+        return self.get_batch([index])[0]
+
+    def get_batch(self, indices: Iterable[int]) -> list[dict]:
+        """Read selected windows in bounded HTTP batches, preserving input order."""
+        items = [self._locate(i) for i in indices]
+        output = []
+        for pos in range(0, len(items), self.request_size):
+            part = items[pos : pos + self.request_size]
+            windows = read_windows(
+                self.client, [req for _, req in part], snapshot_id=self.snapshot_id
+            )
+            for (record, _), win in zip(part, windows):
+                if (
+                    win.sample_rate != self.sample_rate
+                    or tuple(ch.label for ch in win.channels) != self.channels
+                    or any(unit and ch.unit != unit for unit, ch in zip(self.units, win.channels))
+                ):
+                    raise ValueError("signal metadata differs from frozen manifest")
+                if any(
+                    ch.data_type not in ("float32", "float64", "physical") for ch in win.channels
+                ):
+                    raise ValueError(
+                        "WindowDataset requires physical signals, use read_windows for integer channels"
+                    )
+                data, valid = win.as_arrays(gaps=self.gaps)
+                if not np.isfinite(data).all():
+                    raise ValueError("window contains values outside float32 range")
+                output.append(
+                    dict(
+                        data=data,
+                        valid=valid,
+                        labels=record.labels_in(win.idx_start, win.idx_end),
+                        metadata=dict(
+                            snapshot_id=self.snapshot_id,
+                            version=self.version,
+                            split=self.split,
+                            subject_id=record.subject_id,
+                            study_id=record.study_id,
+                            idx_start=win.idx_start,
+                            idx_end=win.idx_end,
+                            channel_ids=record.ids,
+                            channels=self.channels,
+                            sample_rate=self.sample_rate,
+                            units=tuple(ch.unit for ch in win.channels),
+                        ),
+                    )
+                )
+        return output
+
+    def iter_batches(self, batch_size: int):
+        """Yield lists of samples, including the final short batch."""
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        for i in range(0, len(self), batch_size):
+            yield self.get_batch(range(i, min(len(self), i + batch_size)))
