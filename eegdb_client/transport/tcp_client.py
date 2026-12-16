@@ -14,7 +14,7 @@ import numpy as np
 
 from ..models import DT_INT16, Event
 from ..protocol.v1 import protocol_pb2 as protocol
-from .base import numpy_dtype
+from .base import numpy_dtype, sample_array
 
 logger = logging.getLogger(__package__)
 
@@ -210,7 +210,7 @@ class EEGDBTCPClient:
         start_index: int,
         data: Union[np.ndarray, List],
     ) -> None:
-        arr = np.asarray(data, dtype=numpy_dtype(data_type))
+        arr = sample_array(data_type, data)
         response = self._exchange(
             protocol.Envelope(
                 write_batch_request=protocol.WriteBatchRequest(

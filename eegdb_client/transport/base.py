@@ -25,6 +25,34 @@ def numpy_dtype(data_type: int) -> np.dtype:
         raise ValueError(f"unsupported EEGDB data type: {data_type}") from exc
 
 
+def sample_array(data_type: int, data: Union[np.ndarray, List[Any]]) -> np.ndarray:
+    """Validate sample values in their original precision before narrowing."""
+    dtype = numpy_dtype(data_type)
+    if dtype.kind == "i" and not isinstance(data, np.ndarray):
+        # NumPy may promote a mixed list to float64 and round large int64s.
+        values = np.asarray(data, dtype=object)
+    else:
+        values = np.asarray(data)
+    if values.ndim != 1:
+        raise ValueError("samples must be one-dimensional")
+    if dtype.kind == "i" and values.size:
+        limit = 1 << (23 if data_type == DT_INT24 else dtype.itemsize * 8 - 1)
+        if values.dtype.kind == "O":
+            for value in values:
+                if (not isinstance(value, (int, float, np.integer, np.floating))
+                        or not -limit <= value < limit or int(value) != value):
+                    raise ValueError("expected integer samples within the channel range")
+        else:
+            if values.dtype.kind == "f":
+                if not (np.isfinite(values).all() and np.equal(values, np.trunc(values)).all()):
+                    raise ValueError("expected finite integer samples")
+            elif values.dtype.kind not in "iu":
+                raise ValueError("expected integer samples")
+            if int(values.min()) < -limit or int(values.max()) >= limit:
+                raise ValueError("samples outside the channel range")
+    return values.astype(dtype, copy=False)
+
+
 class TransferClient(Protocol):
     """Operations required by the shared upload and download pipelines."""
 

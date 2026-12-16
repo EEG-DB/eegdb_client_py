@@ -10,7 +10,7 @@ from uuid import uuid4
 import numpy as np
 
 from ..models import Event
-from .base import numpy_dtype
+from .base import numpy_dtype, sample_array
 
 
 class EEGDBStorageClient:
@@ -174,7 +174,7 @@ class EEGDBStorageClient:
         }.get(data_type)
         if method is None:
             raise ValueError(f"unsupported EEGDB data type: {data_type}")
-        values = data.tolist() if isinstance(data, np.ndarray) else list(data)
+        values = sample_array(data_type, data).tolist()
         getattr(self._store(), method)(study_id, channel_id, start_index, values)
 
     def read_batch(

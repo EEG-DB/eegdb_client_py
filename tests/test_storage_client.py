@@ -4,8 +4,12 @@ import sys
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
+from unittest.mock import Mock
 
-from eegdb_client.models import DT_INT16, Event
+from eegdb_client.models import DT_INT16, DT_INT24, DT_INT64, Event
+from eegdb_client.protocol.v1 import protocol_pb2 as protocol
+from eegdb_client.transport.tcp_client import EEGDBTCPClient
 from eegdb_client.transport.storage_client import EEGDBStorageClient
 
 
@@ -79,3 +83,39 @@ def test_embedded_client_adapts_storage_api(monkeypatch, tmp_path):
 
     assert not client.is_connected
 
+
+
+@pytest.mark.parametrize("kind, samples", [
+    (DT_INT16, np.array([32768, -32769], dtype=np.int32)),
+    (DT_INT16, [1.2]),
+    (DT_INT16, np.zeros((1, 3))),
+    (DT_INT16, np.array([np.inf])),
+    (DT_INT24, [8388608]),
+    (DT_INT24, [-8388609]),
+    (DT_INT64, np.array([2 ** 63], dtype=np.uint64)),
+    (DT_INT64, np.array([float(2 ** 63)])),
+])
+def test_invalid_batch_rejected_before_transport(tmp_path, kind, samples):
+    tcp = EEGDBTCPClient("localhost", 1)
+    tcp._exchange = Mock()
+    embedded = EEGDBStorageClient(tmp_path / "db")
+    embedded._store = Mock()
+    for client in (tcp, embedded):
+        with pytest.raises(ValueError):
+            client.write_batch("s", 1, kind, 0, samples)
+    tcp._exchange.assert_not_called()
+    embedded._store.assert_not_called()
+
+
+@pytest.mark.parametrize("kind, samples, wire", [
+    (DT_INT16, np.array([-32768, 32767], dtype=">i4"), "<i2"),
+    (DT_INT24, [-8388608, 8388607], "<i4"),
+    (DT_INT64, [-(2 ** 63), 0.0, 2 ** 63 - 1], "<i8"),
+])
+def test_valid_integer_limits_preserve_exact_wire_values(kind, samples, wire):
+    client = EEGDBTCPClient("localhost", 1)
+    client._exchange = Mock(return_value=protocol.Envelope(
+        write_batch_response=protocol.WriteBatchResponse(written=len(samples))))
+    client.write_batch("s", 1, kind, 0, samples)
+    packet = client._exchange.call_args.args[0].write_batch_request
+    assert np.frombuffer(packet.samples_le, dtype=wire).tolist() == list(samples)
