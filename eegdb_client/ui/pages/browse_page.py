@@ -33,6 +33,7 @@ from qfluentwidgets import (
     TextEdit,
 )
 
+from ..page_layout import page_layout
 from ...transport.storage_client import EEGDBStorageClient
 from ...transfer.tasks import Task
 from ..study_dialog import StudyEditDialog
@@ -48,7 +49,7 @@ class BrowsePage(QWidget):
         self._window = window
         self._studies: list[dict[str, Any]] = []
 
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(36, 24, 36, 24)
         root.setSpacing(12)
 

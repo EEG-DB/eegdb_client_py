@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     ComboBox,
@@ -21,6 +21,7 @@ from qfluentwidgets import (
     InfoBarPosition,
 )
 
+from ..page_layout import page_layout
 from ...transport.storage_client import EEGDBStorageClient
 from ..event_dialog import EventEditDialog
 from ..quality_dialog import QualityReviewDialog
@@ -101,7 +102,7 @@ class ReviewPage(QWidget):
         self._window = window
         self._generation = 0
 
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(36, 24, 36, 24)
         root.addWidget(SubtitleLabel("Signal review & quality"))
 

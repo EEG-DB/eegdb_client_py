@@ -12,11 +12,11 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import PrimaryPushButton, PushButton, SubtitleLabel, TableWidget
 
+from ..page_layout import page_layout
 from ...cohort import CohortFilter, CohortLibrary, find_studies
 from ..workers import Worker
 
@@ -28,7 +28,7 @@ class CohortPage(QWidget):
         self.host = window
         self.library = None
         self.studies = []
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(28, 20, 28, 16)
         root.addWidget(SubtitleLabel("Research cohorts"))
         saved = QHBoxLayout()

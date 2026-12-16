@@ -23,6 +23,7 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from ..page_layout import page_layout
 from ...transport.storage_client import EEGDBStorageClient
 from ..workers import Worker
 from ...transport.tcp_client import EEGDBTCPClient
@@ -40,7 +41,7 @@ class ConnectPage(QWidget):
         self._window = window
         self._settings = QSettings("eegdb", "eegdb_client")
 
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(36, 24, 36, 24)
         root.setSpacing(16)
 

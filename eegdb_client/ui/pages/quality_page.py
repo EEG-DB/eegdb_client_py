@@ -4,9 +4,10 @@ from functools import partial
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QMessageBox,
-                             QSpinBox, QTableWidgetItem, QVBoxLayout, QWidget)
+                             QSpinBox, QTableWidgetItem, QWidget)
 from qfluentwidgets import BodyLabel, LineEdit, PushButton, SubtitleLabel, TableWidget
 
+from ..page_layout import page_layout
 from ...quality import quality_report, quality_windows, save_report
 from ..workers import Worker
 
@@ -17,7 +18,7 @@ class QualityPage(QWidget):
         self.setObjectName("qualityPage")
         self.host = window
         self.rows = []
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.addWidget(SubtitleLabel("Quality · channel × time"))
         top = QHBoxLayout()
         self.study = LineEdit()

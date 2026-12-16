@@ -18,6 +18,7 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from ..page_layout import page_layout
 from ...models import StudyAttrs
 from ...transfer.tasks import Task
 from ..attrs_form import StudyAttrsForm
@@ -32,7 +33,7 @@ class UploadPage(QWidget):
         self.setObjectName("uploadPage")
         self._window = window
 
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(36, 24, 36, 24)
         root.setSpacing(16)
 

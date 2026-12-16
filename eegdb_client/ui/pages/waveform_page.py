@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import BodyLabel, LineEdit, PrimaryPushButton, PushButton, SubtitleLabel
 
+from ..page_layout import page_layout
 from ..waveform_data import channel_defs, read_window, transform
 from ..waveform_plot import Selection, WaveformPlot
 from ..waveform_marks import MarkDialog, origin_us, read_marks, save_mark
@@ -132,7 +133,7 @@ class WaveformPage(QWidget):
         self._loading = False
         self._chosen = None
         self.view = None
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(24, 20, 24, 16)
         header = QHBoxLayout()
         header.addWidget(SubtitleLabel("Waveforms"))

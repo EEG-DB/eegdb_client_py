@@ -10,10 +10,11 @@ from time import monotonic
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QMessageBox,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidgetItem, QWidget,
 )
 from qfluentwidgets import BodyLabel, PushButton, SpinBox, SubtitleLabel, TableWidget, TextEdit
 
+from ..page_layout import page_layout
 from ...transfer.tasks import Interrupted, TaskStore, run_task
 from ...transport.storage_client import EEGDBStorageClient
 
@@ -57,7 +58,7 @@ class TaskPage(QWidget):
         self.tasks = []
         self.active = {}
         self.messages = {}
-        layout = QVBoxLayout(self)
+        layout = page_layout(self)
         layout.setContentsMargins(28, 24, 28, 24)
         layout.addWidget(SubtitleLabel("Tasks"))
         layout.addWidget(BodyLabel(

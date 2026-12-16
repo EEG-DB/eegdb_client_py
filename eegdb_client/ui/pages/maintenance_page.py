@@ -14,11 +14,11 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import BodyLabel, PrimaryPushButton, PushButton, SubtitleLabel, TableWidget
 
+from ..page_layout import page_layout
 from ...maintenance import Maintenance, summary
 from ..workers import Worker
 
@@ -38,7 +38,7 @@ class MaintenancePage(QWidget):
         self._timer.setInterval(2500)
         self._timer.timeout.connect(self._poll)
 
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(24, 20, 24, 16)
         root.addWidget(SubtitleLabel("Database maintenance"))
         self.explanation = BodyLabel(

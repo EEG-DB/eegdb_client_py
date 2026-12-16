@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import LineEdit, PrimaryPushButton, ProgressBar, PushButton, SubtitleLabel
 
+from ..page_layout import page_layout
 from ...transfer.migrate import migrate_study
 from ...transfer.bids import list_bids, assign_bids, export_bids
 from ...transfer.selection import export_range
@@ -18,7 +19,7 @@ class TransferPage(QWidget):
         super().__init__(window)
         self.setObjectName("transferPage")
         self._window = window
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(32, 20, 32, 20)
         root.addWidget(SubtitleLabel("Transfer & export"))
         self.study = LineEdit()

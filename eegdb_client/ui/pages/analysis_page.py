@@ -19,6 +19,7 @@ from qfluentwidgets import PrimaryPushButton, PushButton, SubtitleLabel
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
+from ..page_layout import page_layout
 from ...analysis.spectrum import analyze_spectrum
 from ..workers import Worker
 from .epoch_panel import EpochPanel
@@ -39,7 +40,7 @@ class AnalysisPage(QWidget):
         self.host = window
         self._generation = 0
         self._source = None
-        root = QVBoxLayout(self)
+        root = page_layout(self)
         root.setContentsMargins(28, 20, 28, 16)
         root.addWidget(SubtitleLabel("Signal analysis"))
         fields = QGridLayout()

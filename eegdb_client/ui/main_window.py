@@ -40,7 +40,8 @@ class MainWindow(FluentWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("EEGDB Client")
-        self.resize(1100, 780)
+        available = self.screen().availableGeometry()
+        self.resize(min(1100, available.width()), min(780, available.height()))
 
         self._client: Optional[EEGDBTCPClient | EEGDBStorageClient] = None
         self._worker: Optional[Worker] = None
@@ -59,16 +60,19 @@ class MainWindow(FluentWindow):
         self.cohort_page = CohortPage(self)
 
         self.addSubInterface(self.connect_page, FIF.CONNECT, "Connect")
-        self.addSubInterface(self.upload_page, FIF.UP, "Upload")
-        self.addSubInterface(self.task_page, FIF.DOWNLOAD, "Tasks")
-        self.addSubInterface(self.browse_page, FIF.SEARCH, "Browse")
-        self.addSubInterface(self.waveform_page, FIF.HEART, "Waveforms")
-        self.addSubInterface(self.analysis_page, FIF.PIE_SINGLE, "Analysis")
-        self.addSubInterface(self.transfer_page, FIF.SYNC, "Transfer")
-        self.addSubInterface(self.quality_page, FIF.TILES, "Quality")
-        self.addSubInterface(self.review_page, FIF.VIEW, "Review")
-        self.addSubInterface(self.maintenance_page, FIF.SETTING, "Maintenance")
-        self.addSubInterface(self.cohort_page, FIF.FILTER, "Cohorts")
+        for page, icon, label in (
+            (self.upload_page, FIF.UP, "Upload"),
+            (self.task_page, FIF.DOWNLOAD, "Tasks"),
+            (self.browse_page, FIF.SEARCH, "Browse"),
+            (self.waveform_page, FIF.HEART, "Waveforms"),
+            (self.analysis_page, FIF.PIE_SINGLE, "Analysis"),
+            (self.transfer_page, FIF.SYNC, "Transfer"),
+            (self.quality_page, FIF.TILES, "Quality"),
+            (self.review_page, FIF.VIEW, "Review"),
+            (self.maintenance_page, FIF.SETTING, "Maintenance"),
+            (self.cohort_page, FIF.FILTER, "Cohorts"),
+        ):
+            self.addSubInterface(page, icon, label, NavigationItemPosition.SCROLL)
 
         self.navigationInterface.addItem(
             routeKey="theme",

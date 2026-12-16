@@ -146,3 +146,19 @@ def test_switch_study_clears_previous_targets(desktop, tmp_path):
     idle()
     assert not transfer.study.text() and not w.quality_page.study.text()
     assert not w.upload_page.file_edit.text() and not review.study_edit.text()
+
+
+def test_navigate_small_work_area(desktop):
+    from PyQt6.QtWidgets import QScrollArea
+
+    window, idle = desktop
+    window.resize(800, 600)
+    idle()
+    assert window.width() <= 800 and window.height() <= 600
+    for page in (window.review_page, window.transfer_page, window.waveform_page):
+        window.switchTo(page)
+        idle()
+        scroll = page.findChild(QScrollArea)
+        assert scroll.widget().minimumSizeHint().height() <= (
+            scroll.viewport().height() + scroll.verticalScrollBar().maximum()
+        )
