@@ -1,0 +1,364 @@
+"""Desktop waveform browser for HTTP and embedded query backends."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import BodyLabel, LineEdit, PrimaryPushButton, PushButton, SubtitleLabel
+
+from ..waveform_data import channel_defs, read_window, transform
+from ..waveform_plot import WaveformPlot
+from ..workers import Worker
+
+
+def _seconds(value):
+    box = QDoubleSpinBox()
+    box.setDecimals(6)
+    box.setRange(0, 1e10)
+    box.setValue(value)
+    box.setSuffix(" s")
+    box.setFixedWidth(140)
+    box.setMinimumHeight(30)
+    return box
+
+
+def _choice(items):
+    box = QComboBox()
+    box.setMinimumHeight(30)
+    for label, value in items:
+        box.addItem(label, value)
+    return box
+
+
+def _button(row, text, slot, primary=False):
+    button = PrimaryPushButton(text) if primary else PushButton(text)
+    button.clicked.connect(lambda checked=False: slot())
+    row.addWidget(button)
+    return button
+
+
+class WaveformPage(QWidget):
+    def __init__(self, window):
+        super().__init__(window)
+        self.setObjectName("waveformPage")
+        self._window = window
+        self._generation = 0
+        self._loading = False
+        self._chosen = None
+        self.view = None
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 16)
+        header = QHBoxLayout()
+        header.addWidget(SubtitleLabel("Waveforms"))
+        self.study_edit = LineEdit()
+        self.study_edit.setPlaceholderText("Study ID")
+        self.study_edit.returnPressed.connect(self._open)
+        header.addWidget(self.study_edit, 1)
+        _button(header, "Use selected", self._selected)
+        _button(header, "Open", self._open, True)
+        root.addLayout(header)
+
+        nav = QHBoxLayout()
+        self.start = _seconds(0)
+        self.duration = _seconds(10)
+        self.duration.setMinimum(0.000001)
+        for name, box in (("Start", self.start), ("Width", self.duration)):
+            nav.addWidget(BodyLabel(name))
+            nav.addWidget(box)
+        _button(nav, "Go", self._go)
+        _button(nav, "Previous", lambda: self._step(-1))
+        _button(nav, "Next", lambda: self._step(1))
+        _button(nav, "Zoom +", lambda: self._zoom(0.5))
+        _button(nav, "Zoom −", lambda: self._zoom(2))
+        nav.addStretch()
+        root.addLayout(nav)
+
+        leads = QHBoxLayout()
+        _button(leads, "Channels", self._choose)
+        self.page_size = _choice([(f"{n} rows", n) for n in (4, 8, 12, 16)])
+        self.page_size.setCurrentIndex(1)
+        self.page_size.activated.connect(lambda _: self._reload())
+        leads.addWidget(self.page_size)
+        _button(leads, "↑", lambda: self._page(-1))
+        _button(leads, "↓", lambda: self._page(1))
+        self.position = BodyLabel("")
+        leads.addWidget(self.position)
+        leads.addStretch()
+        leads.addWidget(BodyLabel("Reference"))
+        self.reference = _choice([("Original", None)])
+        self.reference.setMaximumWidth(185)
+        leads.addWidget(self.reference)
+        root.addLayout(leads)
+
+        dsp = QHBoxLayout()
+        self.band = _choice(
+            [
+                ("Off", None),
+                ("0.5–30 Hz", (0.5, 30.0)),
+                ("1–40 Hz", (1.0, 40.0)),
+                ("8–13 Hz", (8.0, 13.0)),
+                ("13–30 Hz", (13.0, 30.0)),
+            ]
+        )
+        self.notch = _choice([("Off", None), ("50 Hz", 50.0), ("60 Hz", 60.0)])
+        self.gain = _choice([(f"{x:g}×", x) for x in (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0)])
+        self.gain.setCurrentIndex(2)
+        for name, box in (("Bandpass", self.band), ("Notch", self.notch), ("Gain", self.gain)):
+            dsp.addWidget(BodyLabel(name))
+            dsp.addWidget(box)
+        self.gain.activated.connect(self._gain)
+        for box in (self.reference, self.band, self.notch):
+            box.activated.connect(self._transform)
+        dsp.addStretch()
+        _button(dsp, "Fit selection", self._fit)
+        _button(dsp, "Reset display", self._reset)
+        root.addLayout(dsp)
+        self.plot = WaveformPlot()
+        self.plot.navigate.connect(self._zoom)
+        root.addWidget(self.plot, 1)
+        self.cursor_text = BodyLabel(
+            "Drag to select samples  ·  Scroll to zoom  ·  Right-click to clear"
+        )
+        self.plot.readout.connect(self.cursor_text.setText)
+        root.addWidget(self.cursor_text)
+        self.status = BodyLabel("")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        root.addWidget(self.status)
+
+    def set_connected(self, connected):
+        self.setEnabled(connected and not self._window.is_busy())
+        if not connected:
+            self._generation += 1
+            self.view = None
+            self._chosen = None
+            self.study_edit.clear()
+            self.plot.set_view(None, [])
+            self._references()
+            self.status.clear()
+            self.position.clear()
+            self.cursor_text.clear()
+
+    def _selected(self):
+        study_id = self._window.selected_study_id()
+        if study_id:
+            self.open_study(study_id)
+        else:
+            self.status.setText("Select a study in Browse first.")
+
+    def _open(self):
+        self.open_study(self.study_edit.text().strip())
+
+    def open_study(self, study_id: str, channel_id=None, start_index=None, end_index=None):
+        if not study_id:
+            self.status.setText("Enter a Study ID or choose a study in Browse.")
+            return
+        if self._loading:
+            return
+        self.study_edit.setText(study_id)
+        self.view = None
+        self._chosen = None
+        self.position.clear()
+        self.plot.set_view(None, [])
+        self._reset()
+        self._load(
+            study_id,
+            channel_id=channel_id,
+            start_index=start_index,
+            end_index=end_index,
+            duration=self.duration.value(),
+        )
+
+    def _reload(self, **kwargs):
+        if not self.view:
+            return
+        options = dict(
+            previous=self.view,
+            start=self.view.start,
+            duration=self.view.duration,
+            offset=self.view.offset,
+            chosen=self._chosen,
+        )
+        options.update(kwargs)
+        self._load(self.view.study_id, **options)
+
+    def _load(self, study_id, **options):
+        if self._loading:
+            return
+        if self.study_edit.text().strip() != study_id:
+            self.status.setText("Press Open to change study.")
+            return
+        try:
+            client = self._window.query_client()
+        except Exception as exc:
+            self.status.setText(str(exc))
+            return
+        count = self.page_size.currentData()
+        self.status.setText("Loading visible channels…")
+
+        def load():
+            return read_window(client, study_id, count=count, **options)
+
+        self._run(load, self._display)
+
+    def _run(self, fn, done):
+        if self._loading:
+            return
+        self._generation += 1
+        generation = self._generation
+        self._loading = True
+        self._window.set_busy(True)
+        worker = Worker(lambda on_progress: fn())
+
+        def finish(value, failed=False):
+            self._loading = False
+            self._window.set_busy(False)
+            if generation != self._generation:
+                return
+            if failed:
+                self.status.setText(value)
+            else:
+                done(value)
+
+        worker.finished_value.connect(finish)
+        worker.failed.connect(lambda error: finish(error, True))
+        self._window.start_worker(worker)
+
+    def _display(self, view):
+        if self.study_edit.text().strip() != view.study_id:
+            return
+        self.view = view
+        self._chosen = [c.id for c in view.channels]
+        self.start.setValue(view.start)
+        self.duration.setValue(view.duration)
+        self.position.setText(
+            f"{view.offset + 1}–{view.offset + len(view.raw)} of {len(view.channels)}"
+        )
+        self._references()
+        self._transform()
+
+    def _references(self):
+        selected = self.reference.currentData()
+        self.reference.clear()
+        self.reference.addItem("Original", None)
+        if self.view is not None and len(self.view.raw) > 1:
+            self.reference.addItem("Visible average", "average")
+            for trace in self.view.raw:
+                ch = trace.channel
+                self.reference.addItem(f"{ch.label} [{ch.id}]", ch.id)
+        self.reference.setCurrentIndex(max(0, self.reference.findData(selected)))
+
+    def _transform(self):
+        if self.view is None:
+            return
+        try:
+            traces = transform(
+                self.view.raw,
+                self.reference.currentData(),
+                self.band.currentData(),
+                self.notch.currentData(),
+            )
+        except (ValueError, ImportError) as exc:
+            self.status.setText(f"{exc}. Showing original signals.")
+            self.reference.setCurrentIndex(0)
+            self.band.setCurrentIndex(0)
+            self.notch.setCurrentIndex(0)
+            traces = self.view.raw
+        else:
+            rates = ", ".join(f"{rate:g}" for rate in sorted({t.channel.rate for t in traces}))
+            self.status.setText(
+                f"{self.view.study_id}    ·    {rates} Hz    ·    Median centered per row    ·    Display only"
+            )
+        self.plot.set_view(self.view, traces)
+        self.cursor_text.setText(
+            "Drag to select samples  ·  Scroll to zoom  ·  Right-click to clear"
+        )
+
+    def _gain(self):
+        self.plot.gain = self.gain.currentData()
+        self.plot.refresh()
+
+    def _reset(self):
+        self.reference.setCurrentIndex(0)
+        self.band.setCurrentIndex(0)
+        self.notch.setCurrentIndex(0)
+        self.gain.setCurrentIndex(2)
+        self._gain()
+        self._transform()
+
+    def _go(self):
+        if self.view is None:
+            self.open_study(self.study_edit.text().strip())
+            return
+        self._reload(start=self.start.value(), duration=self.duration.value())
+
+    def _step(self, direction):
+        if self.view:
+            self._reload(start=max(0, self.view.start + direction * self.view.duration))
+
+    def _zoom(self, scale, anchor=None):
+        if self.view:
+            if anchor is None:
+                anchor = self.view.start + self.view.duration / 2
+            width = max(1 / max(t.channel.rate for t in self.view.raw), self.view.duration * scale)
+            ratio = (anchor - self.view.start) / self.view.duration
+            self._reload(start=max(0, anchor - ratio * width), duration=width)
+
+    def _fit(self):
+        s = self.plot.selection
+        if s and self.view:
+            ch = next(t.channel for t in self.view.raw if t.channel.id == s.channel_id)
+            self._reload(start=s.start / ch.rate, duration=(s.end - s.start) / ch.rate)
+        else:
+            self.status.setText("Drag over a channel to select samples.")
+
+    def _page(self, direction):
+        if self.view:
+            offset = max(0, self.view.offset + direction * self.page_size.currentData())
+            if offset < len(self.view.channels) and offset != self.view.offset:
+                self._reload(offset=offset)
+
+    def _choose(self):
+        if not self.view:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Visible channels")
+        dialog.resize(420, 480)
+        layout = QVBoxLayout(dialog)
+        items = QListWidget()
+        selected = set(self._chosen)
+        channels = channel_defs(self.view.study)
+        for ch in channels:
+            item = QListWidgetItem(f"{ch.label}  [{ch.id}]    {ch.rate:g} Hz    {ch.unit}", items)
+            item.setCheckState(
+                Qt.CheckState.Checked if ch.id in selected else Qt.CheckState.Unchecked
+            )
+        layout.addWidget(items)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        for label, state in (("All", Qt.CheckState.Checked), ("None", Qt.CheckState.Unchecked)):
+            button = buttons.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
+            button.clicked.connect(
+                lambda _, s=state: [items.item(i).setCheckState(s) for i in range(items.count())]
+            )
+        layout.addWidget(buttons)
+        if dialog.exec():
+            chosen = [
+                ch.id
+                for i, ch in enumerate(channels)
+                if items.item(i).checkState() == Qt.CheckState.Checked
+            ]
+            self._reload(chosen=chosen, offset=0)
