@@ -34,6 +34,7 @@ def download_study(
     local_decode: bool = False,
     block_codec: str = "balanced",
     resume_dir: str | os.PathLike | None = None,
+    overwrite: bool = True,
 ) -> str:
     """Download a study to a local file.
 
@@ -72,6 +73,8 @@ def download_study(
         if not output_path.endswith(suffix):
             output_path = root + suffix
 
+    if not overwrite and os.path.lexists(output_path):
+        raise FileExistsError(f"Choose a new filename. Output exists: {output_path}")
     cache = DownloadCache(resume_dir, study) if resume_dir is not None else None
     parent = os.path.dirname(os.path.abspath(output_path))
     with tempfile.TemporaryDirectory(dir=parent, prefix=".eegdb-download-") as temp_dir, ExitStack() as mappings:
@@ -128,7 +131,24 @@ def download_study(
         else:
             write_edf_from_study(staged, study, channel_data, events, file_type=ext)
         mappings.close()
-        os.replace(staged, output_path)
+        if overwrite:
+            os.replace(staged, output_path)
+        else:
+            # A second task may have finished while we were downloading.
+            # Publish exclusively even if automatic format selection changed the suffix.
+            try:
+                os.link(staged, output_path)
+            except FileExistsError:
+                raise
+            except OSError:
+                # exFAT and some network volumes do not support hard links.
+                with open(output_path, "xb"):
+                    pass
+                try:
+                    os.replace(staged, output_path)
+                except OSError:
+                    os.unlink(output_path)
+                    raise
 
     if cache:
         cache.finish()
