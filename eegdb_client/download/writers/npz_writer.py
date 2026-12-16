@@ -15,6 +15,8 @@ def write_npz_from_study(
     study: Dict[str, Any],
     channel_data: Dict[int, np.ndarray],
     events: List[Event],
+    *,
+    selection: dict | None = None,
 ) -> None:
     channels = study.get("channels", [])
     if not channels:
@@ -29,6 +31,8 @@ def write_npz_from_study(
         "data_types": np.asarray([int(ch.get("data_type", 0)) for ch in channels], dtype=np.uint8),
     }
 
+    if selection is not None:
+        arrays["selection_json"] = np.asarray(json.dumps(selection, allow_nan=False))
     if study.get("acquisition_metadata") is not None:
         arrays["acquisition_metadata_json"] = np.asarray(
             json.dumps(study["acquisition_metadata"], allow_nan=False)

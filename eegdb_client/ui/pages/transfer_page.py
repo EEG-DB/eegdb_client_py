@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import LineEdit, PrimaryPushButton, ProgressBar, PushButton, SubtitleLabel
 
 from ...transfer.migrate import migrate_study
+from ...transfer.selection import export_range
 from ...transport import EEGDBStorageClient, EEGDBTCPClient
 from ..workers import Worker
 
@@ -25,6 +26,7 @@ class TransferPage(QWidget):
         self.tabs = QTabWidget()
         root.addWidget(self.tabs)
         self._migration_tab()
+        self._selection_tab()
         self.progress = ProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -94,6 +96,11 @@ class TransferPage(QWidget):
         self.set_busy(self._window.is_busy())
         if not connected:
             self.study.clear()
+            self.channel_ids.clear()
+            self.left.clear()
+            self.right.clear()
+            self.filename.clear()
+            self.manifest.clear()
             self.output.clear()
             self.password.clear()
             self.progress.setValue(0)
@@ -155,3 +162,53 @@ class TransferPage(QWidget):
     def _failed(self, message):
         self._progress("Transfer failed — " + message, 0)
         self._window.set_busy(False)
+
+    def _selection_tab(self):
+        self.selection = QWidget()
+        self.tabs.addTab(self.selection, "Export range")
+        form = QFormLayout(self.selection)
+        self.channel_ids = LineEdit()
+        self.channel_ids.setPlaceholderText("Comma-separated channel IDs, blank for all")
+        form.addRow("Channels", self.channel_ids)
+        self.axis = QComboBox()
+        self.axis.addItems(["Sample indices", "Microseconds since recording start"])
+        form.addRow("Interval", self.axis)
+        self.left, self.right = LineEdit(), LineEdit()
+        form.addRow("Start (included)", self.left)
+        form.addRow("End (excluded)", self.right)
+        self.filename = LineEdit()
+        self.filename.setPlaceholderText("NPZ retains gaps, annotations and original indices")
+        form.addRow("Output", self._browse(self.filename, "Signals (*.npz *.edf *.bdf *.fif)"))
+        button = PrimaryPushButton("Export raw signals")
+        button.clicked.connect(self._export_selection)
+        form.addRow(button)
+
+    def set_selection(self, study_id, channel_ids, start, end):
+        self.set_study(study_id)
+        self.tabs.setCurrentWidget(self.selection)
+        self.axis.setCurrentIndex(0)
+        self.channel_ids.setText(", ".join(str(cid) for cid in channel_ids))
+        self.left.setText(str(start))
+        self.right.setText(str(end))
+        self.filename.clear()
+
+    def _export_selection(self):
+        client = self._window.require_client()
+        study_id, filename = self.study.text().strip(), self.filename.text().strip()
+        if client is None or not study_id or not filename:
+            self.output.setPlainText("Select a study and an output file.")
+            return
+        try:
+            text = self.channel_ids.text().strip()
+            ids = [int(part) for part in text.split(",")] if text else None
+            start, end = int(self.left.text()), int(self.right.text())
+        except ValueError:
+            self.output.setPlainText("Use whole numbers for channel IDs and range bounds.")
+            return
+        time_us = self.axis.currentIndex() == 1
+
+        def job(on_progress):
+            return export_range(client, study_id, filename, start=start, end=end, time_us=time_us,
+                                channels=ids, on_progress=on_progress)
+
+        self._start(job)
