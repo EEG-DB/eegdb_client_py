@@ -1,8 +1,8 @@
 # eegdb_client_py
 
-面向 [EEGDB](https://github.com/eegdb/eeg-db) 的 Python 命令行、桌面和 Notebook 客户端。支持 EEG 与 MEG（FIF）数据，上传 EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF，下载 EDF/FIF/NPZ，以及查询事件、Epoch 和质量信息。
+面向 [EEGDB](https://github.com/eegdb/eeg-db) 的 Python 命令行、桌面和 Notebook 客户端。支持 EEG 与 MEG（FIF）数据，上传 EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF，下载 EDF/BDF/FIF/NPZ，以及查询事件、Epoch 和质量信息。
 
-Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegdb/eeg-db). Supports EEG and MEG (FIF) data. Upload EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF, download EDF/FIF/NPZ, and query events, epochs, and quality.
+Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegdb/eeg-db). Supports EEG and MEG (FIF) data. Upload EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF, download EDF/BDF/FIF/NPZ, and query events, epochs, and quality.
 
 <a id="install-from-source"></a>
 
@@ -42,21 +42,21 @@ The EEGDB commercial license does not cover [PyQt6](https://www.riverbankcomputi
 
 ## 桌面图形界面 / Desktop GUI
 
-桌面端使用 Fluent 风格侧边导航，包含连接、上传、浏览和复核页面。复核页显示带质量标注的通道窗口，预览 PSD 和 ERP 结果，编辑完整事件表，运行服务端质量扫描，并支持记录、复核、修正和删除质量标注。浏览页可修改 Study 元数据，并在确认后删除 Study。
+安装 `gui` 可选依赖后运行以下命令。操作步骤、文件格式和限制见[桌面端使用指南](docs/desktop-workflows.md)。
 
-The GUI is a Fluent side-nav app with Connect, Upload, Browse, and Review pages. Review plots a channel window with quality overlays, previews PSD and ERP results, edits the complete event table, runs the server quality scan, and records, reviews, corrects, or deletes quality annotations. Browse can edit Study metadata or delete a Study after confirmation.
+After installing the `gui` extra, start the desktop client with this command.
 
 ```bash
 eegdb-client-gui
 ```
 
-连接到您的 EEGDB 主机, 选择一个文件, 设置研究属性, 然后上传或下载。 主机、 端口、 数据库和用户名会被 `QSettings` 记住; 账户密码没有保存 。
+在 **Connect** 打开本地数据库目录或连接远程服务器。远程认证通过 HTTPS 登录，随后使用短期令牌建立 TLS TCP 会话。可保存连接配置，密码不会保存。
 
-Connect to your EEGDB host, pick a file, set study attributes, then upload or download. Host, port, database, and username are remembered with `QSettings`; the account password is not saved.
+从 **Browse** 选择记录，查看波形、标注事件、批量质控或分析频谱和 ERP。用 **Transfer** 在数据库之间复制记录、导出选区或整理 BIDS EEG 数据集。
 
-当服务器认证被启用时, 请填写全局账户用户名和密码。 客户端在 HTTPS 上登录, 然后在 TLS TCP 连接上使用短寿命的符号 。
+Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in over HTTPS and uses a short-lived token for the TLS TCP session. Saved profiles omit passwords.
 
-When server auth is enabled, fill in the global account username and password. The client logs in over HTTPS, then uses the short-lived token on the TLS TCP connection.
+Select studies in **Browse** to inspect waveforms, annotate events, run batch quality checks, or analyze spectra and ERPs. Use **Transfer** to copy studies between databases, export a selection, or prepare a BIDS EEG dataset.
 
 <a id="cli"></a>
 
