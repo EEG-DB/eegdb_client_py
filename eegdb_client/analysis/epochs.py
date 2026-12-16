@@ -116,6 +116,12 @@ class EEGDBEpochs:
         data, channel_names, units = epoch_tensor(epochs, channel_ids)
         pre_ms = int(response.get("pre_ms") or 0)
         events = [dict(epoch.get("event") or {}) for epoch in epochs]
+        # Use the server's trigger index and rounding. The event timestamp
+        # may be Unix microseconds rather than a recording-relative offset.
+        if response.get("pre_samples") is not None:
+            for epoch, event in zip(epochs, events):
+                if "idx_start" in epoch:
+                    event["sample_index"] = int(epoch["idx_start"]) + int(response["pre_samples"])
         metadata = [epoch_metadata(epoch) for epoch in epochs]
         return cls(
             study_id=str(response.get("study_id", "")),
@@ -232,8 +238,13 @@ def mne_events(events: List[Dict[str, Any]], sample_rate: float) -> tuple[np.nda
         label = str(event.get("code") or event.get("type") or "event")
         if label not in event_id:
             event_id[label] = len(event_id) + 1
-        onset_us = int(event.get("onset_us") or event.get("onset") or idx)
-        out[idx] = [int(round(onset_us * sample_rate / 1_000_000.0)), 0, event_id[label]]
+        sample = event.get("sample_index")
+        if sample is None:
+            onset_us = int(event.get("onset_us", event.get("onset", idx)))
+            sample = int(np.floor(onset_us * sample_rate / 1_000_000.0 + 0.5))
+        if not np.iinfo(np.int32).min <= sample <= np.iinfo(np.int32).max:
+            raise ValueError("event sample index exceeds the MNE int32 range")
+        out[idx] = [sample, 0, event_id[label]]
     return out, event_id
 
 

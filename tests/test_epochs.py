@@ -88,3 +88,29 @@ def test_epoch_clock_and_invalid_rates():
             EEGDBEpochs.from_response(dict(response, sample_rate=rate))
     epochs = EEGDBEpochs.from_response(dict(response, sample_rate=250))
     np.testing.assert_array_equal(epochs.time_axis_ms, [-4, 0, 4])
+
+
+def test_mne_preserves_absolute_time_but_uses_server_trigger_index():
+    onset = 1_700_000_000_002_500
+    response = {
+        "sample_rate": 1000,
+        "pre_samples": 1,
+        "channels": [0],
+        "epochs": [{
+            "idx_start": 2,
+            "event": {"code": "target", "onset_us": onset},
+            "channels": [{"channel_id": 0, "samples": [1, 2, 3], "unit": "uV"}],
+        }],
+    }
+    epochs = EEGDBEpochs.from_response(response)
+    assert epochs.events[0]["onset_us"] == onset
+    assert epochs.metadata[0]["event_onset_us"] == onset
+    assert epochs.to_mne().events[0, 0] == 3
+    assert "sample_index" not in response["epochs"][0]["event"]
+
+
+def test_mne_events_honors_zero_indices_and_rounds_relative_half_samples_up():
+    events, _ = mne_events(
+        [{"sample_index": 0, "onset_us": 123000}, {"onset_us": 2500}], 1000
+    )
+    assert events[:, 0].tolist() == [0, 3]
