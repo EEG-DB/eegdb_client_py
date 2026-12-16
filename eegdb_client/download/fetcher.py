@@ -14,6 +14,7 @@ import numpy as np
 
 from ..codec_local import LocalCodec, parse_block_codec
 from ..transport.base import TransferClient, numpy_dtype
+from .resume import DownloadCache, Prefix
 from .writers.edf_writer import write_edf_from_study
 from .writers.fif_writer import write_fif_from_study
 from .writers.npz_writer import write_npz_from_study
@@ -32,6 +33,7 @@ def download_study(
     *,
     local_decode: bool = False,
     block_codec: str = "balanced",
+    resume_dir: str | os.PathLike | None = None,
 ) -> str:
     """Download a study to a local file.
 
@@ -70,6 +72,7 @@ def download_study(
         if not output_path.endswith(suffix):
             output_path = root + suffix
 
+    cache = DownloadCache(resume_dir, study) if resume_dir is not None else None
     parent = os.path.dirname(os.path.abspath(output_path))
     with tempfile.TemporaryDirectory(dir=parent, prefix=".eegdb-download-") as temp_dir, ExitStack() as mappings:
         channel_data = {}
@@ -94,7 +97,10 @@ def download_study(
                 raise ValueError("empty or sparse channels require NPZ export")
             channel_data[ch_id] = _download_channel_to_disk(
                 client, study_id, ch_id, data_type, total, batch_size,
-                os.path.join(temp_dir, f"channel-{ch_id}.bin"),
+                str(cache.channel(ch_id)) if cache else os.path.join(temp_dir, f"channel-{ch_id}.bin"),
+                generation=cache.generation if cache else None,
+                progress=(lambda fraction: on_progress(f"Reading channel {ch_id}",
+                          0.9 * (i + fraction) / len(channels))) if on_progress else None,
                 local_decode=local_decode, block_codec=codec_id, codec=codec,
                 spans=spans, mappings=mappings,
             )
@@ -124,6 +130,8 @@ def download_study(
         mappings.close()
         os.replace(staged, output_path)
 
+    if cache:
+        cache.finish()
     if on_progress:
         on_progress("Saved " + os.path.basename(output_path), 1.0)
     logger.info("download completed study_id=%s output=%s", study_id, output_path)
@@ -144,39 +152,57 @@ def _download_channel_to_disk(
     codec: Optional[LocalCodec],
     spans: Optional[list] = None,
     mappings: Optional[ExitStack] = None,
+    generation: str | None = None,
+    progress=None,
 ) -> np.ndarray:
     if total_samples == 0:
         return np.empty(0, dtype=numpy_dtype(data_type))
+    checkpoint = Prefix(temp_path, generation, total_samples, numpy_dtype(data_type)) if generation else None
     values = np.memmap(
         temp_path,
         dtype=numpy_dtype(data_type),
-        mode="w+",
+        mode="r+" if checkpoint and checkpoint.count else "w+",
         shape=(total_samples,),
     )
     if mappings is not None:
         mappings.callback(values._mmap.close)
     offset = 0
-    for lo, hi in spans if spans is not None else [(0, total_samples)]:
-        for start in range(lo, hi, batch_size):
-            count = min(batch_size, hi - start)
-            if local_decode:
-                if codec is None:
-                    raise ValueError("local_decode requires a LocalCodec instance")
-                position, got, algorithm, compressed = client.read_compressed_batch(
-                    study_id, channel_id, data_type, start, count, block_codec
-                )
-                batch = (
-                    codec.decode(data_type, algorithm, got, compressed)
-                    if got
-                    else np.empty(0)
-                )
-            else:
-                position, batch = client.read_batch(study_id, channel_id, data_type, start, count)
-                got = len(batch)
-            if position != start or got != count or len(batch) != got:
-                raise ValueError(f"incomplete read of channel {channel_id} at index {start}")
-            values[offset:offset + got] = batch
-            offset += got
+    try:
+        for lo, hi in spans if spans is not None else [(0, total_samples)]:
+            for start in range(lo, hi, batch_size):
+                count = min(batch_size, hi - start)
+                if checkpoint and offset < checkpoint.count:
+                    skip = min(count, checkpoint.count - offset)
+                    offset += skip
+                    start += skip
+                    count -= skip
+                    if not count:
+                        continue
+                if local_decode:
+                    if codec is None:
+                        raise ValueError("local_decode requires a LocalCodec instance")
+                    position, got, algorithm, compressed = client.read_compressed_batch(
+                        study_id, channel_id, data_type, start, count, block_codec
+                    )
+                    batch = (
+                        codec.decode(data_type, algorithm, got, compressed)
+                        if got
+                        else np.empty(0)
+                    )
+                else:
+                    position, batch = client.read_batch(study_id, channel_id, data_type, start, count)
+                    got = len(batch)
+                if position != start or got != count or len(batch) != got:
+                    raise ValueError(f"incomplete read of channel {channel_id} at index {start}")
+                values[offset:offset + got] = batch
+                offset += got
+                if checkpoint and (offset - checkpoint.count) * values.itemsize >= 4 * 1024 * 1024:
+                    checkpoint.commit(values, offset)
+                if progress:
+                    progress(offset / total_samples)
+    finally:
+        if checkpoint:
+            checkpoint.commit(values, offset)
     if offset != total_samples:
         raise ValueError("download sample count mismatch")
     values.flush()
