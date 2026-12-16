@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 
+from ..codec_local import PAYLOAD_VERSION
 from ..models import DT_INT16, Event
 from ..protocol.v1 import protocol_pb2 as protocol
 from .base import numpy_dtype, sample_array
@@ -391,12 +392,15 @@ class EEGDBTCPClient:
                     start_index=start_index,
                     sample_count=sample_count, indexed=True, end_index_exclusive=start_index + sample_count,
                     block_codec=int(block_codec) + 1,
+                    payload_version=PAYLOAD_VERSION,
                 )
             )
         )
         if not response.HasField("read_compressed_batch_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
         batch = response.read_compressed_batch_response
+        if batch.payload_version != PAYLOAD_VERSION:
+            raise TCPError(0, f"unsupported codec payload version {batch.payload_version}")
         _check_page(batch, study_id, channel_id, data_type, start_index, sample_count)
         return (
             batch.start_index,

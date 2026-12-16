@@ -34,6 +34,19 @@ class RecordingSocket:
 
 
 class ProtobufFrameTests(unittest.TestCase):
+    def test_reject_unversioned_compressed_response(self):
+        from eegdb_client.codec_local import PAYLOAD_VERSION
+
+        client = EEGDBTCPClient("localhost", 9000)
+        response = protocol.Envelope(
+            read_compressed_batch_response=protocol.ReadCompressedBatchResponse()
+        )
+        with patch.object(client, "_exchange", return_value=response) as exchange:
+            with self.assertRaisesRegex(TCPError, "payload version"):
+                client.read_compressed_batch("s", 0, 1, 0, 1, 0)
+            request = exchange.call_args.args[0].read_compressed_batch_request
+            self.assertEqual(request.payload_version, PAYLOAD_VERSION)
+
     def test_study_channel_count_matches_definitions(self):
         study = protocol.Study()
         self.assertEqual(EEGDBTCPClient._study_to_dict(study)["num_channels"], 0)

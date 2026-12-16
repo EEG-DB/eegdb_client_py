@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EEG-DB/eegdb-codec
-          ref: bcab3766b5ab859e0a8e9367ffde4ea6da5eec06
+          ref: 108fcf10ac83bbe3f35bbe74888831c7214462fa
           path: codec-source
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -67,6 +67,18 @@ jobs:
         run: |
           python -m pip install pytest -r requirements.txt
           python -m pytest -q tests/test_codec_local.py tests/test_recording_clock.py
+      - uses: actions/checkout@v4
+        with:
+          repository: EEG-DB/eeg-db
+          ref: 6727178a4f2db3bb5b1fc01313d31edc69bc8234
+          path: server-source
+          persist-credentials: false
+      - name: Verify all seven TCP compression modes against the packaged decoder
+        working-directory: server-source
+        env:
+          EEGDB_CLIENT_DIR: ${{ github.workspace }}
+          GOWORK: "off"
+        run: go test -count=1 -run '^TestPythonReleaseCodec$' ./tests/integration/tcpapi
       - name: Build standalone app (Linux)
         if: runner.os == 'Linux'
         run: ./scripts/build_linux.sh

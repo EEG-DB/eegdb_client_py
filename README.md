@@ -101,9 +101,9 @@ Uploads are resumable by default. The client saves all channel positions once pe
 
 ### 下载解码
 
-下载默认使用服务端解码。桌面发布包内置解码库。源码运行时可在 codec 仓库执行 `make codec-shared`，将 `EEGDB_CODEC_LIB` 设为生成的动态库绝对路径，再使用 `--local-decode`。本地解码模式下，`--codec` 可选择 `lz4`、`zstd`、`flac`、`wavpack`、`fast`、`balanced` 或 `smallest`，用于设置服务端批次编码。
+压缩下载要求解码库和服务端的载荷版本均为 1，旧库需要重新构建。下载默认使用服务端解码。桌面发布包内置解码库。源码运行时可在 codec 仓库执行 `make codec-shared`，将 `EEGDB_CODEC_LIB` 设为生成的动态库绝对路径，再使用 `--local-decode`。本地解码模式下，`--codec` 可选择 `lz4`、`zstd`、`flac`、`wavpack`、`fast`、`balanced` 或 `smallest`，用于设置服务端批次编码。
 
-Downloads use server-side decoding by default. Desktop releases bundle the decoder. For source installs, run `make codec-shared` in the codec repository and set `EEGDB_CODEC_LIB` to the absolute shared library path for `--local-decode`. In local-decode mode, `--codec` sets the server batch encoding to one of `lz4`, `zstd`, `flac`, `wavpack`, `fast`, `balanced`, or `smallest`.
+Compressed downloads require payload version 1 on both ends. Rebuild older decoders. Downloads use server-side decoding by default. Desktop releases bundle the decoder. For source installs, run `make codec-shared` in the codec repository and set `EEGDB_CODEC_LIB` to the absolute shared library path for `--local-decode`. In local-decode mode, `--codec` sets the server batch encoding to one of `lz4`, `zstd`, `flac`, `wavpack`, `fast`, `balanced`, or `smallest`.
 
 支持的上传格式 : `.edf` ,  `.bdf` ,  `.fif` 大脑视觉( `.vhdr` ),EEGLAB(英语: `.set` ),XDF (英语: `.xdf` )和咖喱(Curry) `.cdt` ,  `.ceo` ,  `.dap` ,  `.rs3` ,  `.rs4` ).  `import-bids` 发现 BIDS EEG 录音, 将文件名实体映射为研究属性, 并导入匹配 `events.tsv` 说明。 `upload-lsl` 按名称或类型解析 LSL 流,抓取有界限的片段,并上传为研究.
 

@@ -117,3 +117,24 @@ def test_event_pages_resume_after_lost_ack(transfer_client, tmp_path, monkeypatc
     finally:
         if created:
             client.delete_study(created[0])
+
+
+def test_release_codec_roundtrip():
+    from eegdb_client.codec_local import LocalCodec
+
+    port = os.environ.get("EEGDB_MEG_TEST_TCP_PORT")
+    if not (port and os.environ.get("EEGDB_CODEC_LIB")):
+        pytest.skip("requires TLS server and native codec")
+    decoder = LocalCodec()
+    samples = np.arange(256, dtype=np.int16) * 16
+    with EEGDBTCPClient("127.0.0.1", int(port), tls_verify=False) as tcp:
+        sid = tcp.create_study("codec", [ChannelDef("Cz", 0, 256).to_dict()])
+        try:
+            tcp.write_batch(sid, 0, 1, 0, samples)
+            tcp.flush_study(sid)
+            for mode in range(7):
+                start, count, algo, body = tcp.read_compressed_batch(sid, 0, 1, 0, 256, mode)
+                assert start == 0 and count == len(samples)
+                np.testing.assert_array_equal(decoder.decode(1, algo, count, body), samples)
+        finally:
+            tcp.delete_study(sid)

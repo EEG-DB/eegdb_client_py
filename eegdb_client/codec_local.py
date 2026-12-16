@@ -17,6 +17,9 @@ from typing import Optional
 
 import numpy as np
 
+# Compressed representation shared by the native decoder and TCP server.
+PAYLOAD_VERSION = 1
+
 # Wire BlockCodec enum (must stay in sync with eegdb-codec / EEGDB TCP).
 BLOCK_CODEC_LZ4 = 0
 BLOCK_CODEC_ZSTD = 1
@@ -82,6 +85,17 @@ class LocalCodec:
         self._lib.EEGDBCodecVersion.restype = ctypes.c_uint32
         if self.version != 2:
             raise RuntimeError(f"unsupported codec ABI version {self.version}")
+        try:
+            payload_version = self._lib.EEGDBCodecPayloadVersion
+        except AttributeError as exc:
+            raise RuntimeError("native decoder lacks a codec payload version, rebuild eegdb-codec") from exc
+        payload_version.argtypes = []
+        payload_version.restype = ctypes.c_uint32
+        self.payload_version = payload_version()
+        if self.payload_version != PAYLOAD_VERSION:
+            raise RuntimeError(
+                f"unsupported codec payload version {self.payload_version}, expected {PAYLOAD_VERSION}"
+            )
         self._lib.EEGDBCodecAlgoSupported.argtypes = [ctypes.c_uint8, ctypes.c_uint8]
         self._lib.EEGDBCodecAlgoSupported.restype = ctypes.c_int
         self._lib.EEGDBCodecDecode.argtypes = [

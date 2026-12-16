@@ -91,3 +91,22 @@ def test_native_archive_frames():
         np.testing.assert_array_equal(actual, np.zeros(256, dtype=np.int16))
         with pytest.raises(RuntimeError):
             codec.decode(1, 0x1B, 256, payload[:-1])
+
+
+def test_native_decoder_requires_payload_version():
+    from unittest.mock import patch
+
+    import pytest
+
+    from eegdb_client.codec_local import LocalCodec, PAYLOAD_VERSION
+
+    with patch("ctypes.CDLL") as load:
+        lib = load.return_value
+        lib.EEGDBCodecVersion.return_value = 2
+        lib.EEGDBCodecPayloadVersion.return_value = PAYLOAD_VERSION + 1
+        with pytest.raises(RuntimeError, match="unsupported codec payload version"):
+            LocalCodec(__file__)
+        del lib.EEGDBCodecPayloadVersion
+        with pytest.raises(RuntimeError, match="lacks a codec payload version"):
+            LocalCodec(__file__)
+        lib.EEGDBCodecDecode.assert_not_called()
