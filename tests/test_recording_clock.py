@@ -74,3 +74,39 @@ def test_fractional_edf_clock_roundtrip(tmp_path):
         assert reader.getFileDuration() == 40
         np.testing.assert_array_equal(reader.readSignal(0, digital=True), samples)
         assert reader.readAnnotations()[0].tolist() == [0.2]
+
+
+def test_exact_record_clocks_and_dense_annotations(tmp_path):
+    from eegdb_client.download.writers.edf_writer import write_edf_from_study
+    from eegdb_client.models import ChannelDef, Event
+
+    for ext in ("edf", "bdf"):
+        for duration, count in [(0.29, 29), (1.001, 1001), (3, 100)]:
+            path = str(tmp_path / f"exact.{ext}")
+            channel = ChannelDef("C", 0, count / duration, samples_per_record=count)
+            start = datetime(2024, 1, 1, 8, 0, 0, 123456)
+            study = dict(channels=[channel.to_dict()], record_start_time=start,
+                         data_record_dur_sec=duration)
+            samples = np.arange(count * 3, dtype=np.int16)
+            events = [Event(onset=12345 + i * 10000, duration=23456, code="A" * 90)
+                      for i in range(8)]
+            write_edf_from_study(path, study, {0: samples}, events, ext)
+            source = read_edf(path)
+            try:
+                assert source.start_time == start
+                assert source.data_record_dur_sec == duration
+                assert [(e.onset, e.duration, e.code) for e in source.events] == [
+                    (e.onset, e.duration, e.code) for e in events]
+                np.testing.assert_array_equal(source.read_channel(0, 0, len(samples)), samples)
+            finally:
+                source.close()
+
+
+def test_oversized_annotation_rejected(tmp_path):
+    import pytest
+    from eegdb_client.download.writers.edf_writer import write_edf_from_study
+    from eegdb_client.models import ChannelDef, Event
+
+    with pytest.raises(ValueError, match="capacity"):
+        write_edf_from_study(str(tmp_path / "a.edf"), {"channels": [ChannelDef("C", 0, 10).to_dict()]},
+                             {0: np.arange(10)}, [Event(onset=0, description="长" * 80)])

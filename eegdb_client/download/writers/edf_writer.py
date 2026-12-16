@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from fractions import Fraction
-from math import gcd, lcm
+from math import gcd, isclose, lcm
 from typing import Any, Dict, List
 
 import numpy as np
@@ -25,7 +25,14 @@ def write_edf_from_study(
     if n == 0:
         raise ValueError("no channels")
 
-    rates = [Fraction(str(ch["sample_rate"])) for ch in channels]
+    preferred = Fraction(str(study.get("data_record_dur_sec") or 1))
+    rates = []
+    for ch in channels:
+        rate = Fraction(str(ch["sample_rate"]))
+        spr = ch.get("samples_per_record")
+        if spr and preferred > 0 and isclose(float(rate * preferred), spr, rel_tol=1e-12):
+            rate = Fraction(spr) / preferred
+        rates.append(rate)
     counts = [len(channel_data[ch["channel_id"]]) for ch in channels]
     if min(rates) <= 0 or min(counts) <= 0:
         raise ValueError("EDF requires positive rates and nonempty channels")
@@ -33,25 +40,28 @@ def write_edf_from_study(
     if len(durations) != 1:
         raise ValueError("EDF channels must have equal durations")
     total = durations.pop()
-    preferred = Fraction(str(study.get("data_record_dur_sec") or 1))
     duration = _record_duration(preferred, rates, counts, total)
     per_record = [int(duration * rate) for rate in rates]
     record_count = int(total / duration)
     ftype = pyedflib.FILETYPE_BDFPLUS if file_type == "bdf" else pyedflib.FILETYPE_EDFPLUS
+    start = study.get("record_start_time")
+    if isinstance(start, str):
+        start = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if not start or start.year == 1:
+        start = datetime.now().replace(microsecond=0)
+    duration_us = int(duration * 1_000_000)
+    duration_text = _seconds(duration_us)
+    if len(duration_text) > 8:
+        raise ValueError("record duration exceeds EDF header width")
+    annotations = [_annotation(event, start.microsecond) for event in events]
+    # Keep the full 64-slot capacity when the first TAL fits next to the clock.
+    per_slot = (len(events) + record_count - 1) // record_count
+    slots = min(64, 1 + per_slot)
+    if per_slot > 64:
+        raise ValueError("too many annotations for EDF records")
     writer = pyedflib.EdfWriter(output_path, n_channels=n, file_type=ftype)
     try:
-        start = study.get("record_start_time")
-        if isinstance(start, str):
-            start = datetime.fromisoformat(start.replace("Z", "+00:00"))
-        if start and start.year == 1:
-            start = None
-        if duration != 1:
-            writer.setDatarecordDuration(float(duration))
-        if events:
-            slots = (len(events) + record_count - 1) // record_count
-            if slots > 64:
-                raise ValueError("too many annotations for EDF records")
-            writer.set_number_of_annotation_signals(slots)
+        writer.set_number_of_annotation_signals(slots)
         writer.setHeader(
             {
                 "technician": "",
@@ -63,13 +73,13 @@ def write_edf_from_study(
                 "admincode": "",
                 "gender": "",
                 "sex": "",
-                "startdate": start or datetime.now(),
+                "startdate": start.replace(microsecond=0),
                 "birthdate": "",
             }
         )
 
         headers = []
-        for ch in channels:
+        for ch, spr in zip(channels, per_record):
             if ch.get("data_type") in (DT_FLOAT32, DT_FLOAT64):
                 dig_min = -32768
                 dig_max = 32767
@@ -88,12 +98,11 @@ def write_edf_from_study(
             if phys_max == phys_min or dig_max <= dig_min:
                 raise ValueError("invalid signal calibration")
 
-            sr = float(ch.get("sample_rate", 256.0))
             headers.append(
                 {
                     "label": str(ch.get("label", ""))[:16],
                     "dimension": str(ch.get("unit", "uV"))[:8],
-                    "sample_frequency": sr,
+                    "sample_frequency": spr,
                     "physical_min": phys_min,
                     "physical_max": phys_max,
                     "digital_min": dig_min,
@@ -121,12 +130,70 @@ def write_edf_from_study(
             if writer.blockWriteDigitalSamples(np.concatenate(parts)) != 0:
                 raise OSError("EDF record write failed")
 
-        for e in events:
-            seconds = -1 if e.attributes.get("duration_unknown") else e.duration / 1_000_000
-            if writer.writeAnnotation(e.onset / 1_000_000, seconds, e.description or e.code) != 0:
-                raise OSError("EDF annotation write failed")
     finally:
         writer.close()
+
+    # pyedflib truncates fractional record durations and rounds event times to
+    # 100 us. Write the exact duration and EDF+ time-stamped annotation lists
+    # into its reserved fields. The digital samples stay in their original records.
+    sample_bytes = 3 if file_type == "bdf" else 2
+    signal_bytes = sum(per_record) * sample_bytes
+    header_bytes = 256 * (1 + n + slots)
+    with open(output_path, "r+b") as out:
+        out.seek(256 + 216 * (n + slots) + 8 * n)
+        widths = [int(out.read(8)) * sample_bytes for _ in range(slots)]
+        if len(set(widths)) != 1 or any(len(a) > widths[0] for a in annotations):
+            raise ValueError("annotation exceeds EDF signal capacity, use NPZ")
+        record_bytes = signal_bytes + sum(widths)
+        if out.seek(0, 2) != header_bytes + record_bytes * record_count:
+            raise OSError("unexpected EDF record layout")
+        out.seek(244)
+        out.write(duration_text.ljust(8))
+        if duration == 1 and not start.microsecond:
+            record_count = (len(events) + per_slot - 1) // per_slot if events else 0
+        for i in range(record_count):
+            clock = b"+" + _seconds(start.microsecond + i * duration_us) + b"\x14\x14\0"
+            first = i * per_slot
+            fields = [clock, *annotations[first:first + per_slot]]
+            if len(fields) > slots:
+                fields[0] += fields.pop(1)
+                if len(fields[0]) > widths[0]:
+                    raise ValueError("annotation exceeds EDF signal capacity, use NPZ")
+            out.seek(header_bytes + i * record_bytes + signal_bytes)
+            out.write(b"".join(field.ljust(widths[0], b"\0") for field in fields))
+
+    with pyedflib.EdfReader(output_path) as reader:
+        if (reader.starttime_subsecond != start.microsecond * 10
+                or round(reader.datarecord_duration * 1e6) != duration_us
+                or list(reader.getNSamples()) != counts):
+            raise OSError("EDF clock or sample count changed during export")
+        onsets, durations, labels = reader.readAnnotations()
+        if len(labels) != len(events):
+            raise OSError("EDF annotation count changed during export")
+        for event, onset, length, label in zip(events, onsets, durations, labels):
+            expected = -1 if event.attributes.get("duration_unknown") else event.duration
+            if (round(onset * 1e6) != event.onset or label != (event.description or event.code)
+                    or (-1 if length < 0 else round(length * 1e6)) != expected):
+                raise OSError("EDF annotation changed during export")
+
+
+def _seconds(us: int) -> bytes:
+    whole, fraction = divmod(abs(us), 1_000_000)
+    text = f"{whole}.{fraction:06d}".rstrip("0").rstrip(".")
+    return (("-" if us < 0 else "") + text).encode("ascii")
+
+
+def _annotation(event: Event, offset: int) -> bytes:
+    text = (event.description or event.code).encode("utf-8")
+    if not text or any(c in text for c in (0, 20, 21)):
+        raise ValueError("invalid EDF annotation text")
+    onset = event.onset + offset
+    tal = (b"+" if onset >= 0 else b"") + _seconds(onset)
+    if not event.attributes.get("duration_unknown"):
+        if event.duration < 0:
+            raise ValueError("negative EDF annotation duration")
+        tal += b"\x15" + _seconds(event.duration)
+    return tal + b"\x14" + text + b"\x14\0"
 
 
 def _record_duration(preferred, rates, counts, total):

@@ -68,7 +68,8 @@ def read_edf(path: str) -> SourceFile:
             channels=channels,
             patient_id=f.getPatientCode().strip(),
             recording_id=f.getRecordingAdditional().strip(),
-            start_time=f.getStartdatetime(),
+            # EDFLIB exposes the offset in 100 ns ticks.
+            start_time=f.getStartdatetime().replace(microsecond=f.starttime_subsecond // 10),
             data_record_dur_sec=float(f.datarecord_duration),
             channel_lengths=channel_lengths,
             channel_reader=lambda channel_id, start, stop: _read_digital_range(
