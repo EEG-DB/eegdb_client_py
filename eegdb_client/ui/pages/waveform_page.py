@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -18,6 +19,7 @@ from qfluentwidgets import BodyLabel, LineEdit, PrimaryPushButton, PushButton, S
 
 from ..waveform_data import channel_defs, read_window, transform
 from ..waveform_plot import WaveformPlot
+from ..waveform_marks import MarkDialog, read_marks, save_mark
 from ..workers import Worker
 
 
@@ -131,6 +133,21 @@ class WaveformPage(QWidget):
         )
         self.plot.readout.connect(self.cursor_text.setText)
         root.addWidget(self.cursor_text)
+        marks = QHBoxLayout()
+        _button(marks, "+ Event", lambda: self._edit("Event"))
+        _button(marks, "+ Quality", lambda: self._edit("Quality"))
+        self.mark_list = QComboBox()
+        self.mark_list.setMinimumHeight(30)
+        self.mark_list.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.mark_list.activated.connect(self._highlight)
+        marks.addWidget(self.mark_list, 1)
+        _button(marks, "Edit", self._edit)
+        _button(marks, "Delete", lambda: self._edit(delete=True))
+        _button(marks, "Refresh", self._refresh_marks)
+        _button(marks, "Export selection", self._export)
+        root.addLayout(marks)
         self.status = BodyLabel("")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -144,6 +161,7 @@ class WaveformPage(QWidget):
             self._chosen = None
             self.study_edit.clear()
             self.plot.set_view(None, [])
+            self._set_marks([])
             self._references()
             self.status.clear()
             self.position.clear()
@@ -170,6 +188,7 @@ class WaveformPage(QWidget):
         self._chosen = None
         self.position.clear()
         self.plot.set_view(None, [])
+        self._set_marks([])
         self._reset()
         self._load(
             study_id,
@@ -207,9 +226,22 @@ class WaveformPage(QWidget):
         self.status.setText("Loading visible channels…")
 
         def load():
-            return read_window(client, study_id, count=count, **options)
+            view = read_window(client, study_id, count=count, **options)
+            try:
+                return view, read_marks(client, view), ""
+            except Exception as exc:
+                return view, [], f"Annotations unavailable: {exc}"
 
-        self._run(load, self._display)
+        def display(result):
+            view, marks, error = result
+            if view.study_id != self.study_edit.text().strip():
+                return
+            self._display(view)
+            self._set_marks(marks)
+            if error:
+                self.status.setText(error)
+
+        self._run(load, display)
 
     def _run(self, fn, done):
         if self._loading:
@@ -362,3 +394,91 @@ class WaveformPage(QWidget):
                 if items.item(i).checkState() == Qt.CheckState.Checked
             ]
             self._reload(chosen=chosen, offset=0)
+
+    def _export(self):
+        if not self.view or not self.plot.selection:
+            self.status.setText("Select a sample range to export.")
+            return
+        selection = self.plot.selection
+        target = self._window.transfer_page
+        target.set_selection(
+            self.view.study_id, [selection.channel_id], selection.start, selection.end
+        )
+        self._window.switchTo(target)
+
+    def _set_marks(self, marks):
+        self.mark_list.clear()
+        self.mark_list.addItem(f"{len(marks)} visible marks")
+        for mark in marks:
+            self.mark_list.addItem(mark.label)
+        self.plot.marks = marks
+        self.plot.highlight = -1
+        self.plot.refresh()
+
+    def _highlight(self, index):
+        self.plot.highlight = index - 1
+        self.plot.refresh()
+        if index:
+            self.cursor_text.setText(self.plot.marks[index - 1].label)
+
+    def _refresh_marks(self):
+        if self.view:
+            query = self._window.query_client()
+            view = self.view
+            self._run(lambda: read_marks(query, view), self._set_marks)
+
+    def _edit(self, kind=None, delete=False):
+        view = self.view
+        if not view or self.study_edit.text().strip() != view.study_id:
+            self.status.setText("Open the study to annotate it.")
+            return
+        query = self._window.query_client()
+        transfer = self._window.require_client()
+        if transfer is None:
+            return
+        selection = self.plot.selection
+        original = None
+        if kind is None:
+            index = self.mark_list.currentIndex() - 1
+            if index < 0:
+                self.status.setText("Select a mark from the list first.")
+                return
+            mark = self.plot.marks[index]
+            kind, original = mark.kind, mark.data
+            if kind == "Event" and original.get("source") == "quality_detector":
+                self.status.setText("Edit the source quality annotation for detector events.")
+                return
+            if kind == "Event" and not hasattr(query, "replace_events"):
+                self.status.setText("Local storage supports appending events only.")
+                return
+        elif selection is None:
+            self.status.setText("Click or drag on a channel before adding a mark.")
+            return
+        if delete:
+            if (
+                QMessageBox.question(
+                    self, "Delete mark", f"Delete {mark.label} from {view.study_id}?"
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            value = None
+        else:
+            dialog = MarkDialog(view, selection, kind, original, self)
+            if not dialog.exec():
+                return
+            value = dialog.value
+
+        def save():
+            save_mark(query, transfer, view.study_id, kind, original, value)
+            try:
+                return read_marks(query, view), ""
+            except Exception as exc:
+                return [], f"Saved. Could not refresh annotations: {exc}"
+
+        def saved(result):
+            marks, error = result
+            self._set_marks(marks)
+            self.status.setText(error or "Annotation changes saved.")
+
+        self._run(save, saved)

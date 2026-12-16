@@ -33,6 +33,8 @@ class WaveformPlot(QWidget):
         self.traces: list[Trace] = []
         self.selection: Selection | None = None
         self.gain = 1.0
+        self.marks = []
+        self.highlight = -1
         self._anchor = None
         self._cursor = None
         self._cache = None
@@ -144,6 +146,7 @@ class WaveformPlot(QWidget):
             self._cache.fill(self.palette().base().color())
             layer = QPainter(self._cache)
             self._draw_traces(layer)
+            self._draw_marks(layer)
             layer.end()
         painter.drawPixmap(0, 0, self._cache)
         if self.selection:
@@ -241,3 +244,30 @@ class WaveformPlot(QWidget):
                 else:
                     p.drawPath(path)
             p.restore()
+
+    def _draw_marks(self, p):
+        label_right = 0
+        area = self.area()
+        rows = {t.channel.id: self._row(i) for i, t in enumerate(self.traces)}
+        colors = {"info": "#4eabc0", "warning": "#dd9220", "bad": "#da563b", "unusable": "#af3f89"}
+        for index, mark in enumerate(self.marks):
+            row = rows.get(mark.channel_id, area)
+            x = max(row.left(), self._x(mark.start))
+            right = min(row.right(), self._x(mark.end))
+            active = index == self.highlight
+            if mark.kind == "Event":
+                color = QColor("#16a286")
+                if x > label_right:
+                    p.setPen(color)
+                    text = p.fontMetrics().elidedText(
+                        str(mark.data["code"]), Qt.TextElideMode.ElideRight, 100
+                    )
+                    p.drawText(QPointF(x, 18), text)
+                    label_right = x + p.fontMetrics().horizontalAdvance(text) + 10
+            else:
+                color = QColor(colors.get(mark.data.get("severity"), "#dd9220"))
+            tint = QColor(color)
+            tint.setAlpha(94 if active else 52)
+            p.fillRect(QRectF(x, row.top(), max(2, right - x), row.height()).intersected(row), tint)
+            p.setPen(QPen(color, 3 if active else 1))
+            p.drawLine(QPointF(x, row.top()), QPointF(x, row.bottom()))
