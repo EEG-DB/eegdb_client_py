@@ -37,8 +37,9 @@ class Query:
         }
 
 
-def test_raw_preserves_crop_time_quality_and_scale(tmp_path):
-    raw = to_mne_raw(Query(), "s", start=100, end=400, montage="standard_1020")
+@pytest.mark.parametrize("montage", ["standard_1020", "colin27_1020"])
+def test_raw_preserves_crop_time_quality_and_scale(tmp_path, montage):
+    raw = to_mne_raw(Query(), "s", start=100, end=400, montage=montage)
     assert raw.first_samp == 100 and raw.n_times == 300
     assert raw.get_montage() is not None
     np.testing.assert_allclose(raw.get_data()[0, :2], [0.0001, 0.000101])

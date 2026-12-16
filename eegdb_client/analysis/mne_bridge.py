@@ -46,6 +46,10 @@ def _info(selection, units, montage=None):
             raise ValueError("MEG requires acquisition metadata version 1")
         _restore_acquisition(info, selection.channels, acquisition)
     if montage:
+        if isinstance(montage, str) and montage in {"standard_1020", "colin27_1020"}:
+            # Older supported MNE versions only know the original name.
+            names = mne.channels.get_builtin_montages()
+            montage = "colin27_1020" if "colin27_1020" in names else "standard_1020"
         info.set_montage(montage, on_missing="raise")
     return _date(info, selection), np.asarray(factors)[:, None]
 
