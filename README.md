@@ -94,7 +94,7 @@ Uploads are resumable by default. The client checkpoints acknowledged positions 
 
 配套的 TCP 服务端或嵌入式存储库必须支持通道区间和传输版本。下载按通道读取有效区间，读取过程中若发生样本、事件或元数据写入，客户端会中止并保留原目标文件。请等写入停止后重试。可安装 `eegdb-client[fast]` 启用原生 CRC32C。
 
-- NPZ 中的 `ch_7` 是通道 7 的紧凑样本数组。`spans_7` 的每行是一个左闭右开区间 `[start, end)`，按顺序从数组取出 `end - start` 个值。真实的零值会保留。单位和量程按 `channel_ids` 排列。
+- NPZ 中的 `ch_7` 是通道 7 的紧凑样本数组。`spans_7` 的每行是一个左闭右开区间 `[start, end)`，按顺序从数组取出 `end - start` 个值。真实的零值会保留。单位和量程按 `channel_ids` 排列。事件字段按 `event_onset` 对齐，`event_attributes_json` 每项是一个 JSON 对象。
 - FIF 要求同采样率、同长度且无缺口。电压通道经过标定并转换为伏，触发码保持原值。EDF/BDF 要求所有通道可以用完整记录精确表示，缺口或时长不同的记录请用 NPZ。
 - 文件中的事件相对首个样本，以微秒计。记录起点已知时，上传会加上起点，下载会减去起点。无时区的 EDF 日期按 UTC 解释。NPZ 的 `record_start_unix_us` 仅在已知时出现。
 - HTTP 的 `read_channels_by_index` 只返回连续数组。稀疏查询使用 `query_channels` 获取原索引。Epoch 数据必须提供有效的 `sample_rate`，`pre_samples` 是事件对齐位置。

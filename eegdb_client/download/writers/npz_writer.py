@@ -53,4 +53,13 @@ def write_npz_from_study(
         arrays["event_code"] = np.asarray([e.code for e in events])
         arrays["event_description"] = np.asarray([e.description for e in events])
 
+        for field in ("event_id", "type", "trial_id", "source"):
+            key = "event_id" if field == "event_id" else "event_" + field
+            arrays[key] = np.asarray([getattr(e, field) for e in events], dtype=str)
+        arrays["event_confidence"] = np.asarray([e.confidence for e in events], dtype=np.float64)
+        arrays["event_attributes_json"] = np.asarray([
+            json.dumps(e.attributes, ensure_ascii=False, sort_keys=True, allow_nan=False)
+            for e in events
+        ])
+
     np.savez_compressed(output_path, **arrays)

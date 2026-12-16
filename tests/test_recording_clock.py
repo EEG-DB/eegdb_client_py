@@ -110,3 +110,23 @@ def test_oversized_annotation_rejected(tmp_path):
     with pytest.raises(ValueError, match="capacity"):
         write_edf_from_study(str(tmp_path / "a.edf"), {"channels": [ChannelDef("C", 0, 10).to_dict()]},
                              {0: np.arange(10)}, [Event(onset=0, description="长" * 80)])
+
+
+def test_npz_event_metadata_without_pickle(tmp_path):
+    import json
+    from eegdb_client.download.writers.npz_writer import write_npz_from_study
+    from eegdb_client.models import ChannelDef, Event
+
+    path = tmp_path / "events.npz"
+    events = [Event(onset=7, event_id="x", type="marker", source="edf+", trial_id="S1",
+                    confidence=0.75, attributes={"标签": "刺激", "duration_unknown": "true"}),
+              Event(onset=7, event_id="y")]
+    write_npz_from_study(path, {"channels": [ChannelDef("C", 0, 10).to_dict()]},
+                         {0: np.arange(10)}, events)
+    with np.load(path, allow_pickle=False) as data:
+        assert data["event_id"].tolist() == ["x", "y"]
+        assert data["event_type"].tolist() == ["marker", ""]
+        assert data["event_source"].tolist() == ["edf+", ""]
+        assert data["event_trial_id"].tolist() == ["S1", ""]
+        assert data["event_confidence"].tolist() == [0.75, 0]
+        assert [json.loads(a) for a in data["event_attributes_json"]] == [e.attributes for e in events]
