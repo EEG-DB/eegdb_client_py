@@ -98,3 +98,41 @@ def test_local_tcp_local_migration(tmp_path):
             assert restored["annotations"] == restored["events"] == 1
         finally:
             tcp.delete_study(copied["target_id"])
+
+
+def test_tcp_preserves_unreviewed_detector_provenance_and_verifies_target_changes(tmp_path):
+    port = os.environ.get("EEGDB_MEG_TEST_TCP_PORT")
+    http = os.environ.get("EEGDB_MEG_TEST_HTTP_PORT")
+    if not port or not http:
+        pytest.skip("requires dedicated local TCP and HTTPS test servers")
+    tcp = EEGDBTCPClient("127.0.0.1", int(port), tls_verify=False,
+                         http_url=f"https://127.0.0.1:{http}")
+    with _local(tmp_path / "source") as source, tcp:
+        sid = _fixture(source)
+        query_for(source).add_quality_annotation(sid, dict(
+            channel_id=1, start_index=1, end_index=3, start_time_us=100000, end_time_us=300000,
+            type="flatline", severity="bad", source="auto", algorithm="test-detector",
+            confidence=0.9))
+        manifest = tmp_path / "copy.json"
+        result = migrate_study(source, tcp, sid, manifest)
+        target = result["target_id"]
+        try:
+            assert result["annotations"] == 2
+            marks = query_for(tcp).query_quality(target)["annotations"]
+            original = next(m for m in marks if m["source"] == "manual")
+            assert original["reviewed_by"] == "reviewer"
+            imported = next(m for m in marks if m["source"] == "imported")
+            assert imported["reviewed_by"] == "anonymous"
+            assert imported["metrics"]["eegdb_original_reviewed_by"] == ""
+            assert imported["metrics"]["eegdb_original_source"] == "auto"
+            assert imported["algorithm"] == "test-detector"
+            event = next(e for e in tcp.read_events(target) if e.source == "imported")
+            assert event.onset == 1700000000223456
+            assert event.attributes["eegdb_original_source"] == "quality_detector"
+            assert migrate_study(source, tcp, sid, manifest) == result
+            query_for(tcp).update_quality_annotation(target, imported["id"],
+                                                       dict(imported, review_note="altered"))
+            with pytest.raises(ValueError, match="altered"):
+                migrate_study(source, tcp, sid, manifest)
+        finally:
+            tcp.delete_study(target)

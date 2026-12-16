@@ -157,13 +157,28 @@ def _quality(query, sid):
             for row in result["annotations"] or []]
 
 
-def _portable_quality(row):
-    if row.get("source") != "auto":
-        return row
-    # Only detector runs may create auto marks. Preserve the algorithm and
-    # original provenance without making future rescans delete these marks.
-    return dict(row, source="imported",
-                metrics={**(row.get("metrics") or {}), "eegdb_original_source": "auto"})
+def _portable_quality(row, remote):
+    # Only detector runs may create auto marks. Future scans should not
+    # delete this imported copy. Keep the original provenance in metrics.
+    row = dict(row)
+    metrics = dict(row.get("metrics") or {})
+    if row.get("source") == "auto":
+        row["source"] = "imported"
+        metrics["eegdb_original_source"] = "auto"
+    if remote and not row.get("reviewed_by"):
+        # HTTPS assigns its authenticated operator on insert. Distinguish
+        # this audit field from a review actually performed on the source.
+        metrics["eegdb_original_reviewed_by"] = ""
+    if metrics:
+        row["metrics"] = metrics
+    return row
+
+
+def _quality_key(row):
+    if (row.get("metrics") or {}).get("eegdb_original_reviewed_by") == "":
+        row = dict(row)
+        row.pop("reviewed_by", None)
+    return _json(row)
 
 
 def _portable_event(event):
@@ -209,11 +224,13 @@ def migrate_study(source, target, study_id: str, manifest, *, on_progress=None):
     if tcp and not source.port:
         warnings.append("TCP uses channel calibration extrema and millisecond source file timestamps")
     source_query, target_query = query_for(source), query_for(target)
-    marks = [_portable_quality(row) for row in _quality(source_query, study_id)]
+    marks = [_portable_quality(row, tcp) for row in _quality(source_query, study_id)]
     events = [_portable_event(event) for event in source.read_events(study_id)]
     if any("eegdb_original_source" in (r.get("metrics") or {}) for r in marks):
         warnings.append("Automatic detector annotations and mirror events copied as imported")
 
+    if tcp and any(not r.get("reviewed_by") for r in marks):
+        warnings.append("Server records the importing operator for marks with no original reviewer")
     schema = _digest([meta, coverage, sorted(map(_json, marks)), sorted(map(_event_key, events))])
     identity = dict(source=_endpoint(source), target=_endpoint(target), source_id=study_id,
                     schema_sha256=schema)
@@ -254,7 +271,7 @@ def migrate_study(source, target, study_id: str, manifest, *, on_progress=None):
                 if before.tobytes() != after.tobytes():
                     raise ValueError(f"target data differs on channel {cid} at {start}")
                 done += n
-    pending_marks = _missing(marks, _quality(target_query, sid), _json)
+    pending_marks = _missing(marks, _quality(target_query, sid), _quality_key)
     pending_events = _missing(events, target.read_events(sid), _event_key)
     if state["status"] == "verified" and (missing or pending_events or pending_marks):
         raise ValueError("verified target has changed")
@@ -278,7 +295,12 @@ def migrate_study(source, target, study_id: str, manifest, *, on_progress=None):
     dst = target.get_study_for_download(sid)
     if _coverage(dst) != coverage or _metadata(dst, tcp=tcp) != meta:
         raise ValueError("target coverage or metadata changed")
-    if (_missing(marks, _quality(target_query, sid), _json)
+    final_marks = _quality(target_query, sid)
+    # The verified audit digest includes server-assigned reviewers too.
+    marks_digest = _digest(sorted(map(_json, final_marks)))
+    if state.get("target_quality_sha256", marks_digest) != marks_digest:
+        raise ValueError("verified target quality annotations changed")
+    if (_missing(marks, final_marks, _quality_key)
             or _missing(events, target.read_events(sid), _event_key)):
         raise ValueError("missing events or quality annotations on target")
     checksum = hashlib.sha256(schema.encode())
@@ -301,6 +323,6 @@ def migrate_study(source, target, study_id: str, manifest, *, on_progress=None):
     if state.get("sha256", checksum.hexdigest()) != checksum.hexdigest():
         raise ValueError("content differs from verified manifest")
     state.update(status="verified", samples=total, events=len(events), annotations=len(marks),
-                 sha256=checksum.hexdigest())
+                 sha256=checksum.hexdigest(), target_quality_sha256=marks_digest)
     _save(path, state)
     return state
