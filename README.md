@@ -4,6 +4,20 @@
 
 Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegdb/eeg-db). Supports EEG and MEG (FIF) data. Upload EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF, download EDF/BDF/FIF/NPZ, and query events, epochs, and quality.
 
+## 科研数据接口 / Research data APIs
+
+以下接口共用一个指向远程数据库的 `EEGDBQueryClient`，按当前账号的权限访问。
+
+| Python 接口 | 功能 |
+| --- | --- |
+| [PersonRegistry、Datasets](docs/datasets.md) | 登记和复核人员身份，按人划分数据集，冻结波形和标签，检查划分交叉 |
+| [Annotations](docs/ANNOTATIONS.md) | 私有标注草稿、版本发布、独立盲标、复核及共识发布 |
+| [check_duplicates](docs/duplicates.md) | 分批比较源文件与完整信号的摘要 |
+| [read_windows、WindowDataset](docs/windows.md) | 从当前库或冻结版本读取窗口、有效样本掩码和标签 |
+| [TorchWindowDataset、collate_windows](docs/windows.md#可选-pytorch-接口) | 按需生成 PyTorch DataLoader 批次，安装 `.[torch]` 启用 |
+
+Use the remote HTTP query client for these APIs. NumPy access works without PyTorch. The optional adapter supplies data to your own training code.
+
 <a id="install-from-source"></a>
 
 ## 从源码安装 / Install from source
