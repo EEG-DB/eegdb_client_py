@@ -22,6 +22,7 @@ from matplotlib.figure import Figure
 from ...analysis.spectrum import analyze_spectrum
 from ..workers import Worker
 from .epoch_panel import EpochPanel
+from .mne_panel import MNEPanel
 
 
 def _ids(text):
@@ -63,6 +64,8 @@ class AnalysisPage(QWidget):
         self.tabs.addTab(self.spectrum, "Spectrum")
         self.epochs = EpochPanel(self)
         self.tabs.addTab(self.epochs, "Epochs, trials & ERP")
+        self.mne = MNEPanel(self)
+        self.tabs.addTab(self.mne, "MNE · FIF")
         root.addWidget(self.tabs, 1)
         self.status = QLabel()
         self.status.setWordWrap(True)
