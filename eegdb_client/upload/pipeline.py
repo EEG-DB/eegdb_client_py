@@ -37,6 +37,14 @@ ProgressCallback = Callable[[str, float], None]
 logger = logging.getLogger(__package__)
 
 
+def _source_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def upload_source_file(
     client: TransferClient,
     source: SourceFile,
@@ -95,11 +103,16 @@ def _upload_source_file(
     schema = hashlib.sha256(json.dumps(
         [channels, totals, str(duration), origin, source.data_record_dur_sec], sort_keys=True, allow_nan=False
     ).encode()).hexdigest()
+    identity = source_identity(source.path) if source.path and os.path.isfile(source.path) else None
     source_meta = {
         "original_name": os.path.basename(source.path),
         "format": source.format,
-        "size_bytes": os.path.getsize(source.path) if source.path and os.path.isfile(source.path) else 0,
+        "size_bytes": identity["source_size"] if identity else 0,
     }
+    if identity:
+        source_meta["sha256"] = _source_sha256(source.path)
+        if source_identity(source.path) != identity:
+            raise ValueError("source file changed while hashing")
 
     checkpoint_file = Path(checkpoint_path) if checkpoint_path else default_checkpoint_path(source.path, client)
     checkpoint: UploadCheckpoint | None = None
@@ -109,6 +122,9 @@ def _upload_source_file(
         if checkpoint.schema != schema:
             raise ValueError("source channels or batch duration changed since checkpoint")
         existing = client.get_study_for_download(checkpoint.study_id)
+        original_hash = (existing.get("source_file") or {}).get("sha256")
+        if original_hash and original_hash.lower() != source_meta.get("sha256"):
+            raise ValueError("source file SHA-256 changed since checkpoint")
         if not existing.get("transfer_token"):
             raise ValueError("resume requires verified target coverage and a transfer token")
         _verify_resume(client, source, checkpoint, existing, totals, steps)
@@ -124,9 +140,8 @@ def _upload_source_file(
             create_options["acquisition_metadata"] = source.acquisition_metadata
         study_id = client.create_study(source.name, channels, attrs_dict, **create_options)
         if resume:
-            identity = source_identity(source.path)
             checkpoint = UploadCheckpoint(
-                **identity,
+                **(identity or source_identity(source.path)),
                 schema=schema,
                 host=str(getattr(client, "host", "")),
                 port=int(getattr(client, "port", 0)),
@@ -170,6 +185,8 @@ def _upload_source_file(
             on_progress(f"Window {window+1}/{windows}", 0.05 + 0.85 * (window+1) / windows)
     if any(positions.get(str(cid), 0) != total for cid, total in totals.items()):
         raise ValueError("incomplete channel upload")
+    if identity and source_identity(source.path) != identity:
+        raise ValueError("source file changed during upload")
 
     if source.events:
         missing = [replace(event, onset=event.onset + (origin or 0)) for event in source.events]
