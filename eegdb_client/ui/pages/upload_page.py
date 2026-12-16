@@ -13,16 +13,13 @@ from qfluentwidgets import (
     InfoBarPosition,
     LineEdit,
     PrimaryPushButton,
-    ProgressBar,
     PushButton,
     StrongBodyLabel,
     SubtitleLabel,
 )
 
-from ...readers import load_source_file
-from ...upload.pipeline import upload_source_file
+from ...transfer.tasks import Task
 from ..attrs_form import StudyAttrsForm
-from ..workers import Worker
 
 if TYPE_CHECKING:
     from ..main_window import MainWindow
@@ -50,6 +47,7 @@ class UploadPage(QWidget):
         file_layout.addWidget(self.file_summary)
 
         file_row = QHBoxLayout()
+        self._paths = []
         self.file_edit = LineEdit()
         self.file_edit.setPlaceholderText(
             "Path to .edf / .bdf / .fif / .cdt / .vhdr / .set / .xdf …"
@@ -77,11 +75,6 @@ class UploadPage(QWidget):
         action_row.addStretch()
         root.addLayout(action_row)
 
-        self.progress = ProgressBar()
-        self.progress.setValue(0)
-        self.status = BodyLabel("")
-        root.addWidget(self.progress)
-        root.addWidget(self.status)
 
         self.set_connected(False)
 
@@ -89,23 +82,29 @@ class UploadPage(QWidget):
         busy = self._window.is_busy()
         enabled = connected and not busy
         self.upload_btn.setEnabled(enabled)
-        self.file_edit.setEnabled(not busy)
-        self.attrs_form.set_enabled(not busy)
+        self.setEnabled(not busy)
+        if not connected:
+            self.file_edit.clear()
+            self._paths = []
 
     def set_busy(self, busy: bool) -> None:
         self.set_connected(self._window.is_connected())
 
     def _pick_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
             "Select EEG file",
             "",
             "EEG files (*.edf *.bdf *.fif *.cdt *.ceo *.dap *.rs3 *.rs4 *.vhdr *.set *.xdf)",
         )
-        if path:
-            self.file_edit.setText(path)
+        if paths:
+            self.file_edit.setText(paths[0])
+            self._paths = paths
+            if len(paths) > 1:
+                self.file_summary.setText(f"{len(paths)} files · Same attributes for all · First file shown")
 
     def _on_file_path_changed(self, path: str) -> None:
+        self._paths = []
         path = path.strip()
         if not path:
             self.file_summary.setText("No file selected")
@@ -133,36 +132,8 @@ class UploadPage(QWidget):
         if client is None:
             return
 
-        attrs = self.attrs_form.get_attrs()
-        self.progress.setValue(0)
-        self.status.setText("Starting…")
-        self._window.set_busy(True)
-
-        def job(on_progress):
-            source = load_source_file(path)
-            return upload_source_file(client, source, attrs, on_progress=on_progress)
-
-        worker = Worker(job)
-        worker.progress.connect(self._on_progress)
-        worker.finished_ok.connect(self._on_done)
-        worker.failed.connect(self._on_failed)
-        self._window.start_worker(worker)
-
-    def _on_progress(self, msg: str, frac: float) -> None:
-        self.status.setText(msg)
-        self.progress.setValue(int(frac * 100))
-
-    def _on_done(self, study_id: str) -> None:
-        self.status.setText(f"Uploaded: {study_id}")
-        self._window.set_busy(False)
-        InfoBar.success(
-            title="Upload complete",
-            content=f"Study created: {study_id}",
-            parent=self._window,
-            position=InfoBarPosition.TOP,
-            duration=4000,
-        )
-
-    def _on_failed(self, msg: str) -> None:
-        self.status.setText("")
-        self._window.handle_tcp_failure("Upload failed", msg)
+        attrs = self.attrs_form.get_attrs().to_dict()
+        self._window.task_page.enqueue([
+            Task("Upload", os.path.abspath(filename), attrs=attrs)
+            for filename in self._paths or [path]
+        ])

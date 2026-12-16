@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QApplication
 from qfluentwidgets import (
@@ -30,6 +30,7 @@ from .pages.quality_page import QualityPage
 from .pages.review_page import ReviewPage
 from .pages.transfer_page import TransferPage
 from .pages.upload_page import UploadPage
+from .pages.task_page import TaskPage
 from .workers import Worker
 
 logger = logging.getLogger(__package__)
@@ -45,6 +46,7 @@ class MainWindow(FluentWindow):
         self._worker: Optional[Worker] = None
         self._busy = False
 
+        self.task_page = TaskPage(self)
         self.connect_page = ConnectPage(self)
         self.upload_page = UploadPage(self)
         self.transfer_page = TransferPage(self)
@@ -58,6 +60,7 @@ class MainWindow(FluentWindow):
 
         self.addSubInterface(self.connect_page, FIF.CONNECT, "Connect")
         self.addSubInterface(self.upload_page, FIF.UP, "Upload")
+        self.addSubInterface(self.task_page, FIF.DOWNLOAD, "Tasks")
         self.addSubInterface(self.browse_page, FIF.SEARCH, "Browse")
         self.addSubInterface(self.waveform_page, FIF.HEART, "Waveforms")
         self.addSubInterface(self.analysis_page, FIF.PIE_SINGLE, "Analysis")
@@ -102,7 +105,7 @@ class MainWindow(FluentWindow):
         return self._client is not None and self._client.is_connected
 
     def is_busy(self) -> bool:
-        return self._busy or (self._worker is not None and self._worker.isRunning())
+        return self._busy or bool(self.task_page.active) or (self._worker is not None and self._worker.isRunning())
 
     def set_client(self, client: Optional[EEGDBTCPClient | EEGDBStorageClient]) -> None:
         if self._client is not None and client is not self._client:
@@ -165,6 +168,7 @@ class MainWindow(FluentWindow):
         connected = self.is_connected()
         busy = self.is_busy()
         self.connect_page.set_busy(busy)
+        self.task_page.set_connected(connected)
         self.upload_page.set_connected(connected)
         self.transfer_page.set_connected(connected)
         self.browse_page.set_connected(connected)
@@ -181,6 +185,13 @@ class MainWindow(FluentWindow):
         setTheme(Theme.DARK if self._theme_dark else Theme.LIGHT)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.task_page.active:
+            self.task_page.pause_all()
+            self.task_page.status.setText("Pausing transfers before closing…")
+            self.setEnabled(False)
+            event.ignore()
+            QTimer.singleShot(150, self.close)
+            return
         logger.info("application window closing")
         if self._worker is not None and self._worker.isRunning():
             self._worker.wait()

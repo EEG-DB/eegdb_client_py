@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING, Any
 
 from PyQt6.QtCore import Qt
@@ -25,7 +26,6 @@ from qfluentwidgets import (
     InfoBarPosition,
     LineEdit,
     PrimaryPushButton,
-    ProgressBar,
     PushButton,
     StrongBodyLabel,
     SubtitleLabel,
@@ -34,9 +34,8 @@ from qfluentwidgets import (
 )
 
 from ...transport.storage_client import EEGDBStorageClient
-from ...download.fetcher import download_study
+from ...transfer.tasks import Task
 from ..study_dialog import StudyEditDialog
-from ..workers import Worker
 
 if TYPE_CHECKING:
     from ..main_window import MainWindow
@@ -134,10 +133,7 @@ class BrowsePage(QWidget):
         dl_row.addStretch()
         root.addLayout(dl_row)
 
-        self.progress = ProgressBar()
-        self.progress.setValue(0)
         self.status = BodyLabel("")
-        root.addWidget(self.progress)
         root.addWidget(self.status)
 
         self.set_connected(False)
@@ -316,77 +312,25 @@ class BrowsePage(QWidget):
             return
 
         fmt = self.fmt_combo.currentText()
+        def filename(study):
+            name = re.sub(r'[^A-Za-z0-9._-]', "_", str(study["study_id"])).strip(".")
+            return f"{name or 'study'}.{fmt}"
+
         if len(studies) == 1:
-            study_id = studies[0].get("study_id", "")
             path, _ = QFileDialog.getSaveFileName(
-                self, "Save as", f"{study_id}.{fmt}", f"*.{fmt}"
+                self, "Save as a new file", filename(studies[0]), f"*.{fmt}"
             )
             if not path:
                 return
-            targets = [(study_id, path)]
+            targets = [(studies[0]["study_id"], path)]
         else:
             directory = QFileDialog.getExistingDirectory(self, "Export selected studies")
             if not directory:
                 return
-            targets = [
-                (
-                    study.get("study_id", ""),
-                    os.path.join(directory, f"{study.get('study_id', '')}.{fmt}"),
-                )
-                for study in studies
-            ]
+            targets = [(s["study_id"], os.path.join(directory, filename(s))) for s in studies]
 
-        self.progress.setValue(0)
-        self.status.setText("Starting…")
-        self._window.set_busy(True)
-
-        local_decode = self.local_decode_cb.isChecked()
-        block_codec = self.codec_combo.currentText()
-
-        def job(on_progress):
-            saved = []
-            for index, (study_id, path) in enumerate(targets):
-
-                def item_progress(message, fraction, index=index):
-                    on_progress(
-                        f"{study_id}: {message}",
-                        (index + fraction) / len(targets),
-                    )
-
-                saved.append(
-                    download_study(
-                        client,
-                        study_id,
-                        path,
-                        fmt=fmt,
-                        on_progress=item_progress,
-                        local_decode=local_decode,
-                        block_codec=block_codec,
-                    )
-                )
-            return saved[0] if len(saved) == 1 else f"{len(saved)} studies"
-
-        worker = Worker(job)
-        worker.progress.connect(self._on_progress)
-        worker.finished_ok.connect(self._on_done)
-        worker.failed.connect(self._on_failed)
-        self._window.start_worker(worker)
-
-    def _on_progress(self, msg: str, frac: float) -> None:
-        self.status.setText(msg)
-        self.progress.setValue(int(frac * 100))
-
-    def _on_done(self, saved_path: str) -> None:
-        self.status.setText(f"Saved: {saved_path}")
-        self._window.set_busy(False)
-        InfoBar.success(
-            title="Download complete",
-            content=f"Saved to {saved_path}",
-            parent=self._window,
-            position=InfoBarPosition.TOP,
-            duration=4000,
-        )
-
-    def _on_failed(self, msg: str) -> None:
-        self.status.setText("")
-        self._window.handle_tcp_failure("Download failed", msg)
+        self._window.task_page.enqueue([
+            Task("Download", os.path.abspath(path), study_id=str(study_id), fmt=fmt,
+                 local_decode=self.local_decode_cb.isChecked(), block_codec=self.codec_combo.currentText())
+            for study_id, path in targets
+        ])
