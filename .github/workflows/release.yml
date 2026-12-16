@@ -63,6 +63,10 @@ jobs:
           esac
           CGO_ENABLED=1 go build -buildmode=c-shared -o "$library" ./cmd/eegdb-codec
           echo "EEGDB_CODEC_LIB=$GITHUB_WORKSPACE/codec-source/$library" >> "$GITHUB_ENV"
+      - name: Verify native archive decoding before packaging
+        run: |
+          python -m pip install pytest -r requirements.txt
+          python -m pytest -q tests/test_codec_local.py tests/test_recording_clock.py
       - name: Build standalone app (Linux)
         if: runner.os == 'Linux'
         run: ./scripts/build_linux.sh
