@@ -16,8 +16,12 @@ from qfluentwidgets import (
     setTheme,
 )
 
+from ..backends import query_for
+from ..transport.storage_client import EEGDBStorageClient
 from ..transport.tcp_client import EEGDBTCPClient
 from ..logging_config import configure_logging, install_exception_hook
+from .pages.analysis_page import AnalysisPage
+from .pages.waveform_page import WaveformPage
 from .pages.browse_page import BrowsePage
 from .pages.connect_page import ConnectPage
 from .pages.review_page import ReviewPage
@@ -33,7 +37,7 @@ class MainWindow(FluentWindow):
         self.setWindowTitle("EEGDB Client")
         self.resize(1100, 780)
 
-        self._client: Optional[EEGDBTCPClient] = None
+        self._client: Optional[EEGDBTCPClient | EEGDBStorageClient] = None
         self._worker: Optional[Worker] = None
         self._busy = False
 
@@ -41,10 +45,14 @@ class MainWindow(FluentWindow):
         self.upload_page = UploadPage(self)
         self.browse_page = BrowsePage(self)
         self.review_page = ReviewPage(self)
+        self.waveform_page = WaveformPage(self)
+        self.analysis_page = AnalysisPage(self)
 
         self.addSubInterface(self.connect_page, FIF.CONNECT, "Connect")
         self.addSubInterface(self.upload_page, FIF.UP, "Upload")
         self.addSubInterface(self.browse_page, FIF.SEARCH, "Browse")
+        self.addSubInterface(self.waveform_page, FIF.HEART, "Waveforms")
+        self.addSubInterface(self.analysis_page, FIF.PIE_SINGLE, "Analysis")
         self.addSubInterface(self.review_page, FIF.VIEW, "Review")
 
         self.navigationInterface.addItem(
@@ -57,12 +65,26 @@ class MainWindow(FluentWindow):
         )
 
         self.connect_page.connectionChanged.connect(self._on_connection_changed)
+        self._sync_pages()
         self._theme_dark = False
         setTheme(Theme.AUTO)
 
     @property
-    def client(self) -> Optional[EEGDBTCPClient]:
+    def client(self) -> Optional[EEGDBTCPClient | EEGDBStorageClient]:
         return self._client
+
+    def show_study(self, study_id, *, analysis=False, **bounds):
+        page = self.analysis_page if analysis else self.waveform_page
+        self.switchTo(page)
+        page.open_study(study_id, **bounds)
+
+    def selected_study_id(self) -> str:
+        return (self.browse_page._selected_study() or {}).get("study_id", "")
+
+    def query_client(self):
+        if not self.is_connected():
+            raise RuntimeError("open a data source first")
+        return query_for(self.client)
 
     def is_connected(self) -> bool:
         return self._client is not None and self._client.is_connected
@@ -70,19 +92,24 @@ class MainWindow(FluentWindow):
     def is_busy(self) -> bool:
         return self._busy or (self._worker is not None and self._worker.isRunning())
 
-    def set_client(self, client: Optional[EEGDBTCPClient]) -> None:
+    def set_client(self, client: Optional[EEGDBTCPClient | EEGDBStorageClient]) -> None:
         if self._client is not None and client is not self._client:
             self._client.close()
         self._client = client
+        self.browse_page._fill_table([])
+        self.review_page.study_edit.clear()
+        self.review_page.summary.clear()
+        self.review_page.plot.set_series([])
+        self.setWindowTitle("EEGDB Client" if client is None else f"EEGDB · {client.host} / {client.database}")
         self._sync_pages()
 
-    def require_client(self) -> Optional[EEGDBTCPClient]:
+    def require_client(self) -> Optional[EEGDBTCPClient | EEGDBStorageClient]:
         if not self.is_connected():
             from qfluentwidgets import InfoBar, InfoBarPosition
 
             InfoBar.warning(
                 title="Not connected",
-                content="Connect to the server first.",
+                content="Open a local or remote database first.",
                 parent=self,
                 position=InfoBarPosition.TOP,
                 duration=3000,
@@ -129,6 +156,9 @@ class MainWindow(FluentWindow):
         self.upload_page.set_connected(connected)
         self.browse_page.set_connected(connected)
         self.review_page.set_connected(connected)
+        for page in (self.waveform_page, self.analysis_page):
+            page.set_connected(connected)
+            page.setEnabled(connected and not busy)
 
     def _toggle_theme(self) -> None:
         self._theme_dark = not self._theme_dark

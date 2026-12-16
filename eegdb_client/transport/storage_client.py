@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Union
@@ -42,12 +43,34 @@ class EEGDBStorageClient:
             raise RuntimeError(
                 "embedded mode requires eegdb-storage; install eegdb-client[embedded]"
             ) from exc
-        self._storage = Storage(self.path, library_path=self.library_path)
+        # Cooperating desktop/CLI processes must never own one WAL concurrently.
+        self.path.mkdir(parents=True, exist_ok=True)
+        lock = (self.path / ".eegdb-client.lock").open("a+b")
+        try:
+            lock.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            lock.close()
+            raise RuntimeError("database is already open or cannot be locked") from exc
+        try:
+            self._storage = Storage(self.path, library_path=self.library_path)
+        except BaseException:
+            lock.close()
+            raise
+        self._lock = lock
 
     def close(self) -> None:
         storage, self._storage = self._storage, None
         if storage is not None:
-            storage.close()
+            try:
+                storage.close()
+            finally:
+                self._lock.close()
 
     def __enter__(self) -> "EEGDBStorageClient":
         self.connect()

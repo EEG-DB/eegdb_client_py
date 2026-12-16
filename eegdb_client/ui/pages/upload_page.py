@@ -39,7 +39,7 @@ class UploadPage(QWidget):
         root.setSpacing(16)
 
         root.addWidget(SubtitleLabel("Upload"))
-        root.addWidget(BodyLabel("Select an EEG file, fill study attributes, then upload over TCP."))
+        root.addWidget(BodyLabel("Select an EEG file, fill study attributes, then import into the connected database."))
 
         file_card = CardWidget()
         file_layout = QVBoxLayout(file_card)

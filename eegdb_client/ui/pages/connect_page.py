@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSettings, pyqtSignal
-from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CardWidget,
@@ -20,6 +23,8 @@ from qfluentwidgets import (
     SubtitleLabel,
 )
 
+from ...transport.storage_client import EEGDBStorageClient
+from ..workers import Worker
 from ...transport.tcp_client import EEGDBTCPClient
 
 if TYPE_CHECKING:
@@ -39,8 +44,8 @@ class ConnectPage(QWidget):
         root.setContentsMargins(36, 24, 36, 24)
         root.setSpacing(16)
 
-        root.addWidget(SubtitleLabel("Server connection"))
-        root.addWidget(BodyLabel("Connect to an EEGDB TCP server before uploading or browsing studies."))
+        root.addWidget(SubtitleLabel("Data sources"))
+        root.addWidget(BodyLabel("Open one database at a time. Stop any server using the same local directory first."))
 
         card = CardWidget()
         card_layout = QVBoxLayout(card)
@@ -50,6 +55,30 @@ class ConnectPage(QWidget):
         form = QFormLayout()
         form.setSpacing(12)
 
+        self.profile = QComboBox()
+        self.profile.setEditable(True)
+        self.profiles = json.loads(self._settings.value("profiles", "{}", type=str))
+        self.profile.addItems(sorted(self.profiles))
+        self.profile.setCurrentText("")
+        self.forget = PushButton("Forget")
+        self.forget.clicked.connect(self._forget)
+        line = QHBoxLayout()
+        line.addWidget(self.profile, 1)
+        line.addWidget(self.forget)
+        form.addRow("Profile (optional)", line)
+        self.mode = QComboBox()
+        self.mode.addItems(["Remote server", "Local directory"])
+        form.addRow("Source", self.mode)
+        self.path = LineEdit()
+        self.path.setPlaceholderText("Existing database or new empty folder")
+        self.pick = PushButton("Browse…")
+        self.pick.clicked.connect(self._choose_directory)
+        line = QHBoxLayout()
+        line.addWidget(self.path, 1)
+        line.addWidget(self.pick)
+        form.addRow("Directory", line)
+        self.http = LineEdit()
+        self.http.setPlaceholderText("Default https://<host>:8080")
         self.host_edit = LineEdit()
         self.host_edit.setPlaceholderText("127.0.0.1")
         self.host_edit.setClearButtonEnabled(True)
@@ -70,7 +99,8 @@ class ConnectPage(QWidget):
         self.password_edit.setPlaceholderText("account password — not saved to disk")
 
         form.addRow(BodyLabel("Host"), self.host_edit)
-        form.addRow(BodyLabel("Port"), self.port_spin)
+        form.addRow("TCP port", self.port_spin)
+        form.addRow("HTTPS endpoint", self.http)
         form.addRow(BodyLabel("Database"), self.database_edit)
         form.addRow(BodyLabel("Username"), self.username_edit)
         form.addRow(BodyLabel("Password"), self.password_edit)
@@ -93,10 +123,16 @@ class ConnectPage(QWidget):
         root.addWidget(card)
         root.addStretch()
 
+        self.remote_fields = [self.host_edit, self.port_spin, self.http, self.database_edit,
+                              self.username_edit, self.password_edit]
         self._load_settings()
+        self.profile.activated.connect(self._load_profile)
+        self.mode.currentIndexChanged.connect(self._refresh_ui)
+        self.profile.setCurrentText(self._settings.value("lastProfile", "", type=str))
+        self._load_profile()
         self._refresh_ui()
 
-    def client(self) -> Optional[EEGDBTCPClient]:
+    def client(self):
         return self._window.client
 
     def is_connected(self) -> bool:
@@ -106,11 +142,40 @@ class ConnectPage(QWidget):
         connected = self.is_connected()
         self.connect_btn.setEnabled(not busy and not connected)
         self.disconnect_btn.setEnabled(not busy and connected)
-        self.host_edit.setEnabled(not connected)
-        self.port_spin.setEnabled(not connected)
-        self.database_edit.setEnabled(not connected)
-        self.username_edit.setEnabled(not connected)
-        self.password_edit.setEnabled(not connected)
+        editable = not (connected or busy)
+        local = self.mode.currentIndex() == 1
+        for field in self.remote_fields:
+            field.setEnabled(editable and not local)
+        for field in (self.path, self.pick):
+            field.setEnabled(editable and local)
+        for field in (self.profile, self.forget, self.mode):
+            field.setEnabled(editable)
+
+    def _choose_directory(self):
+        path = QFileDialog.getExistingDirectory(self, "Open database or choose an empty folder")
+        if path:
+            self.path.setText(path)
+
+    def _forget(self):
+        name = self.profile.currentText().strip()
+        if self.profiles.pop(name, None) is not None:
+            self._settings.setValue("profiles", json.dumps(self.profiles))
+            self.profile.removeItem(self.profile.findText(name))
+            self.profile.setCurrentText("")
+            self.password_edit.clear()
+
+    def _load_profile(self, *_):
+        profile = self.profiles.get(self.profile.currentText())
+        self.password_edit.clear()
+        if not profile:
+            return
+        self.mode.setCurrentIndex(int(profile["local"]))
+        self.path.setText(profile.get("path", ""))
+        self.host_edit.setText(profile.get("host", "127.0.0.1"))
+        self.port_spin.setValue(profile.get("port", 8081))
+        self.database_edit.setText(profile.get("database", "default"))
+        self.username_edit.setText(profile.get("username", ""))
+        self.http.setText(profile.get("http", ""))
 
     def _load_settings(self) -> None:
         self.host_edit.setText(self._settings.value("host", "127.0.0.1", type=str) or "127.0.0.1")
@@ -119,6 +184,20 @@ class ConnectPage(QWidget):
         self.username_edit.setText(self._settings.value("username", "", type=str) or "")
 
     def _save_settings(self) -> None:
+        name = self.profile.currentText().strip()
+        self._settings.setValue("lastProfile", name)
+        local = self.mode.currentIndex() == 1
+        if name:
+            self.profiles[name] = (dict(local=True, path=str(self.client().path)) if local else
+                dict(local=False, host=self.host_edit.text().strip(), port=self.port_spin.value(),
+                     database=self.database_edit.text().strip(), username=self.username_edit.text().strip(),
+                     http=self.http.text().strip()))
+            self._settings.setValue("profiles", json.dumps(self.profiles))
+            if self.profile.findText(name) == -1:
+                self.profile.addItem(name)
+            self.profile.setCurrentText(name)
+        if local:
+            return
         self._settings.setValue("host", self.host_edit.text().strip())
         self._settings.setValue("port", self.port_spin.value())
         self._settings.setValue("database", self.database_edit.text().strip())
@@ -130,60 +209,60 @@ class ConnectPage(QWidget):
         else:
             self._connect()
 
-    def _connect(self) -> None:
+    def _build_client(self):
+        if self.mode.currentIndex() == 1:
+            path = self.path.text().strip()
+            if not path:
+                raise ValueError("Choose a database directory")
+            folder = Path(path).expanduser()
+            if folder.exists() and not (folder / "meta" / "meta.db").is_file():
+                if any(f.name != ".eegdb-client.lock" for f in folder.iterdir()):
+                    raise ValueError("Choose an EEGDB directory or an empty folder")
+            return EEGDBStorageClient(folder)
         host = self.host_edit.text().strip()
         if not host:
-            InfoBar.warning(
-                title="Connect",
-                content="Enter a host.",
-                parent=self._window,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-            )
-            return
-        port = self.port_spin.value()
-        database = self.database_edit.text().strip()
-        if not database:
-            InfoBar.warning(
-                title="Connect",
-                content="Enter a database.",
-                parent=self._window,
-                position=InfoBarPosition.TOP,
-                duration=3000,
-            )
-            return
-        client = EEGDBTCPClient(
-            host,
-            port,
-            database=database,
-            username=self.username_edit.text().strip(),
-            password=self.password_edit.text().strip(),
-            http_url=f"https://{host}:8080",
-        )
-        try:
-            client.connect()
-        except Exception as exc:
-            InfoBar.error(
-                title="Connect failed",
-                content=str(exc),
-                parent=self._window,
-                position=InfoBarPosition.TOP,
-                duration=5000,
-            )
-            return
+            raise ValueError("Enter a server host")
+        url = self.http.text().strip() or f"https://{host}:8080"
+        parts = urlsplit(url)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                or parts.query or parts.fragment):
+            raise ValueError("Use an HTTPS endpoint without credentials or query parameters")
+        return EEGDBTCPClient(host, self.port_spin.value(),
+                              database=self.database_edit.text().strip(),
+                              username=self.username_edit.text().strip(),
+                              password=self.password_edit.text(), http_url=url)
 
-        self._save_settings()
+    def _connect(self):
+        try:
+            client = self._build_client()
+        except (ValueError, OSError) as exc:
+            self._failed(str(exc))
+            return
+        self.status_label.setText("Opening…")
+        self._window.set_busy(True)
+
+        def job(on_progress):
+            client.connect()
+            return client
+
+        worker = Worker(job)
+        worker.finished_value.connect(self._opened)
+        worker.failed.connect(self._failed)
+        self._window.start_worker(worker)
+
+    def _failed(self, message):
+        self._window.set_busy(False)
+        self.status_label.setText("Not connected")
+        InfoBar.error(title="Open failed", content=message, parent=self._window,
+                      position=InfoBarPosition.TOP, duration=5000)
+
+    def _opened(self, client):
         self._window.set_client(client)
-        self.status_label.setText(f"Connected: {host}:{port} / {database}")
-        self._refresh_ui()
+        self._save_settings()
+        self.password_edit.clear()
+        self.status_label.setText(f"Connected: {client.host} / {client.database}")
+        self._window.set_busy(False)
         self.connectionChanged.emit(True)
-        InfoBar.success(
-            title="Connected",
-            content=f"{host}:{port} / {database}",
-            parent=self._window,
-            position=InfoBarPosition.TOP,
-            duration=2500,
-        )
 
     def _disconnect(self) -> None:
         self._window.set_client(None)

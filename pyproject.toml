@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PyQt6>=6.6", "PyQt6-Fluent-Widgets>=1.11.0"]
+gui = ["matplotlib>=3.6", "scipy>=1.10", "PyQt6>=6.6", "PyQt6-Fluent-Widgets>=1.11.0"]
 fast = ["google-crc32c>=1.5"]
 arrow = ["pyarrow>=16"]
 embedded = ["eegdb-storage"]

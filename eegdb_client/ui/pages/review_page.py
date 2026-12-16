@@ -21,7 +21,7 @@ from qfluentwidgets import (
     InfoBarPosition,
 )
 
-from ...query_client import EEGDBQueryClient
+from ...transport.storage_client import EEGDBStorageClient
 from ..event_dialog import EventEditDialog
 from ..quality_dialog import QualityReviewDialog
 from ..workers import Worker
@@ -124,6 +124,7 @@ class ReviewPage(QWidget):
         root.addLayout(form)
 
         actions = QHBoxLayout()
+        self.remote_buttons = []
         for text, callback in (
             ("Load review", self._load_review),
             ("Edit events", self._edit_events),
@@ -134,6 +135,8 @@ class ReviewPage(QWidget):
         ):
             button = PrimaryPushButton(text) if text == "Load review" else PushButton(text)
             button.clicked.connect(callback)
+            if text in ("Edit events", "PSD", "ERP"):
+                self.remote_buttons.append(button)
             actions.addWidget(button)
         actions.addStretch()
         root.addLayout(actions)
@@ -165,19 +168,11 @@ class ReviewPage(QWidget):
     def set_connected(self, connected: bool) -> None:
         self.setEnabled(connected and not self._window.is_busy())
 
-    def _client(self) -> EEGDBQueryClient:
-        tcp = self._window.require_client()
-        if tcp is None:
-            raise RuntimeError("connect to EEGDB first")
-        base_url = tcp.http_url or f"https://{tcp.host}:8080"
-        return EEGDBQueryClient(
-            base_url,
-            database=tcp.database,
-            username=tcp.username,
-            password=tcp.password,
-            access_token=tcp.access_token,
-            tls_verify=tcp.tls_verify,
-        )
+        for button in self.remote_buttons:
+            button.setEnabled(not isinstance(self._window.client, EEGDBStorageClient))
+
+    def _client(self):
+        return self._window.query_client()
 
     def _study_id(self) -> str:
         study_id = self.study_edit.text().strip()

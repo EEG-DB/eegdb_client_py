@@ -33,6 +33,7 @@ from qfluentwidgets import (
     TextEdit,
 )
 
+from ...transport.storage_client import EEGDBStorageClient
 from ...download.fetcher import download_study
 from ..study_dialog import StudyEditDialog
 from ..workers import Worker
@@ -53,7 +54,7 @@ class BrowsePage(QWidget):
         root.setSpacing(12)
 
         root.addWidget(SubtitleLabel("Browse / Download"))
-        root.addWidget(BodyLabel("Search studies on the server and download them locally."))
+        root.addWidget(BodyLabel("Search the connected database and export selected studies."))
 
         search_row = QHBoxLayout()
         self.search_lab_edit = LineEdit()
@@ -70,6 +71,10 @@ class BrowsePage(QWidget):
         search_row.addWidget(self.search_paradigm_edit)
         search_row.addWidget(search_btn)
         search_row.addWidget(refresh_btn)
+        for text, analysis in [("Waveforms", False), ("Analysis", True)]:
+            button = PushButton(text)
+            button.clicked.connect(lambda _, a=analysis: self._open_selected(a))
+            search_row.addWidget(button)
         root.addLayout(search_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -140,6 +145,11 @@ class BrowsePage(QWidget):
     def set_connected(self, connected: bool) -> None:
         busy = self._window.is_busy()
         enabled = connected and not busy
+        self.setEnabled(enabled)
+        embedded = isinstance(self._window.client, EEGDBStorageClient)
+        if embedded:
+            self.local_decode_cb.setChecked(False)
+        self.local_decode_cb.setEnabled(not embedded)
         self.study_table.setEnabled(enabled)
         self.download_btn.setEnabled(enabled)
         single_selected = len(self._selected_studies()) == 1
@@ -196,6 +206,14 @@ class BrowsePage(QWidget):
         else:
             lines.append("  (none)")
         self.detail_view.setPlainText("\n".join(lines))
+        self._window.review_page.study_edit.setText(str(study["study_id"]))
+
+    def _open_selected(self, analysis):
+        study = self._selected_study()
+        if study:
+            self._window.show_study(study["study_id"], analysis=analysis)
+        else:
+            self.status.setText("Select one study first.")
 
     def _edit_study(self) -> None:
         study = self._selected_study()
