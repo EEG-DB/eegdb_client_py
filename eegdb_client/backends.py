@@ -1,12 +1,25 @@
 """Shared study, signal, event and quality queries for the desktop and SDK."""
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 from math import ceil
 
 import numpy as np
 
 from .query_client import EEGDBQueryClient
 from .transport.storage_client import EEGDBStorageClient
+
+
+def source_key(client) -> str:
+    """Scope saved client state to one data source without persisting credentials."""
+    if isinstance(client, EEGDBStorageClient):
+        source = ["local", os.path.normcase(str(client.path))]
+    else:
+        source = ["tcp", client.host.lower(), client.port, client.database, client.username,
+                  client.http_url.rstrip("/")]
+    return hashlib.sha256(json.dumps(source).encode()).hexdigest()
 
 
 def query_for(client):

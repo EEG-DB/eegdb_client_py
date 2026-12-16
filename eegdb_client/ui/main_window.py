@@ -24,6 +24,7 @@ from .pages.analysis_page import AnalysisPage
 from .pages.waveform_page import WaveformPage
 from .pages.browse_page import BrowsePage
 from .pages.connect_page import ConnectPage
+from .pages.quality_page import QualityPage
 from .pages.review_page import ReviewPage
 from .pages.transfer_page import TransferPage
 from .pages.upload_page import UploadPage
@@ -47,6 +48,7 @@ class MainWindow(FluentWindow):
         self.transfer_page = TransferPage(self)
         self.browse_page = BrowsePage(self)
         self.review_page = ReviewPage(self)
+        self.quality_page = QualityPage(self)
         self.waveform_page = WaveformPage(self)
         self.analysis_page = AnalysisPage(self)
 
@@ -56,6 +58,7 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.waveform_page, FIF.HEART, "Waveforms")
         self.addSubInterface(self.analysis_page, FIF.PIE_SINGLE, "Analysis")
         self.addSubInterface(self.transfer_page, FIF.SYNC, "Transfer")
+        self.addSubInterface(self.quality_page, FIF.TILES, "Quality")
         self.addSubInterface(self.review_page, FIF.VIEW, "Review")
 
         self.navigationInterface.addItem(
@@ -160,6 +163,7 @@ class MainWindow(FluentWindow):
         self.transfer_page.set_connected(connected)
         self.browse_page.set_connected(connected)
         self.review_page.set_connected(connected)
+        self.quality_page.set_connected(connected)
         for page in (self.waveform_page, self.analysis_page):
             page.set_connected(connected)
             page.setEnabled(connected and not busy)
