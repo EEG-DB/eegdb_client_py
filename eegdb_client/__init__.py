@@ -1,4 +1,4 @@
-"""EEGDB Python client: Fluent GUI, TCP CLI, readers, and analysis helpers."""
+"""EEGDB Python client for TCP servers and embedded storage."""
 
 __version__ = "0.1.0"
 
@@ -6,6 +6,7 @@ __all__ = [
     "EEGDBEpochs",
     "EEGDBQueryClient",
     "EEGDBStorageClient",
+    "EEGDBTCPClient",
     "EEGDBTrials",
     "SignalChunk",
 ]
@@ -21,10 +22,10 @@ def __getattr__(name: str):
         from .query_client import EEGDBQueryClient
 
         return EEGDBQueryClient
-    if name == "EEGDBStorageClient":
-        from .transport.storage_client import EEGDBStorageClient
+    if name in {"EEGDBStorageClient", "EEGDBTCPClient"}:
+        from . import transport
 
-        return EEGDBStorageClient
+        return getattr(transport, name)
     if name in {"EEGDBTrials", "SignalChunk"}:
         from .analysis import EEGDBTrials, SignalChunk
 

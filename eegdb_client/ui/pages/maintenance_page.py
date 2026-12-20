@@ -74,21 +74,18 @@ class MaintenancePage(QWidget):
         root.addWidget(self.output, 2)
 
         jobs = QHBoxLayout()
-        self.jobs_title = SubtitleLabel("Jobs")
+        self.jobs_title = SubtitleLabel("Server jobs")
         jobs.addWidget(self.jobs_title)
         jobs.addStretch()
         self.refresh_button = PushButton("Refresh list")
         self.refresh_button.clicked.connect(self._refresh)
         self.details_button = PushButton("Details")
         self.details_button.clicked.connect(self._details)
-        self.resume_button = PushButton("Resume import")
-        self.resume_button.clicked.connect(lambda: self._action("resume"))
         self.cancel_button = PushButton("Cancel job")
-        self.cancel_button.clicked.connect(lambda: self._action("cancel"))
+        self.cancel_button.clicked.connect(self._cancel_job)
         for button in (
             self.refresh_button,
             self.details_button,
-            self.resume_button,
             self.cancel_button,
         ):
             jobs.addWidget(button)
@@ -123,17 +120,16 @@ class MaintenancePage(QWidget):
     def _controls(self):
         local = self._api is not None and self._api.local
         available = self._api is not None and not self._window.is_busy()
-        self.jobs_title.setText("Pending EDF / BDF imports" if local else "Server jobs")
+        for widget in (self.jobs_title, self.refresh_button, self.details_button, self.cancel_button, self.table):
+            widget.setVisible(not local)
         self.stop_button.setVisible(local)
         self.stop_button.setEnabled(self._cancel is not None and not self._cancel.is_set())
-        self.resume_button.setVisible(local)
         self.save_button.setEnabled(available and self._report is not None)
         for button in (self.stats_button, self.quick_button, self.full_button, self.refresh_button):
             button.setEnabled(available)
         row = self._selected()
         self.details_button.setEnabled(available and row is not None)
         active = available and row is not None and row.get("status") in {"pending", "running"}
-        self.resume_button.setEnabled(active and local)
         self.cancel_button.setEnabled(active)
 
     def _selected(self):
@@ -151,8 +147,6 @@ class MaintenancePage(QWidget):
         for i, row in enumerate(rows):
             study = row.get("study_id") or (row.get("params") or {}).get("study_id", "")
             state = row["status"]
-            if state == "pending" and "last_record" in row:
-                state += f" · record {row['last_record']}"
             for col, value in enumerate(
                 (row["job_id"], row["type"], study, state, row.get("created_at", ""))
             ):
@@ -218,20 +212,12 @@ class MaintenancePage(QWidget):
             api = self._api
             self._run(lambda: api.job(row["job_id"]))
 
-    def _action(self, action):
+    def _cancel_job(self):
         row = self._selected()
         if not row:
             return
         api = self._api
-        if action == "resume":
-            message = f"Resume job {row['job_id']} and write more data to study {row['study_id']}?"
-        elif api.local:
-            message = (
-                f"Cancel import {row['job_id']}? This deletes partial study {row['study_id']}, "
-                "removes the resume job and can remove its managed source file. This cannot be undone."
-            )
-        else:
-            message = f"Request cancellation of server job {row['job_id']} ({row['type']})?"
+        message = f"Request cancellation of server job {row['job_id']} ({row['type']})?"
         if (
             QMessageBox.question(
                 self,
@@ -243,8 +229,7 @@ class MaintenancePage(QWidget):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        fn = api.resume if action == "resume" else api.cancel
-        self._run(lambda: fn(row))
+        self._run(lambda: api.cancel(row))
 
     def _watch_job(self, job_id):
         self._watch = job_id
@@ -269,8 +254,7 @@ class MaintenancePage(QWidget):
             return
         job_id = data["job_id"]
         rows = [row for key, row in self._jobs.items() if key != job_id]
-        if not self._api.local or data["status"] == "pending":
-            rows.insert(0, data)
+        rows.insert(0, data)
         self._list(rows)
         if not self._api.local and data.get("status") in {"pending", "running"}:
             self._watch_job(job_id)

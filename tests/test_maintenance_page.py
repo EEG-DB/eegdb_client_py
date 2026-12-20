@@ -13,21 +13,8 @@ _app = QApplication.instance() or QApplication([])
 
 
 class Native:
-    def __init__(self):
-        self.pending = [dict(job_id="job", study_id="partial", last_record=5, created_at="2025")]
-        self.canceled = []
-
     def list_studies(self):
         return ["partial"]
-
-    def list_edf_import_jobs(self):
-        return self.pending
-
-    def cancel_edf_import(self, job_id):
-        self.canceled.append(job_id)
-
-    def resume_edf_import(self, job_id):
-        return dict(complete=True)
 
     def check_integrity(self, quick, cancel_event):
         if cancel_event.is_set():
@@ -90,24 +77,23 @@ def local(path):
     return SimpleNamespace(client=SimpleNamespace(path=path), storage=Native())
 
 
-def test_counts_and_revalidates_import_before_actions(tmp_path):
+def test_local_statistics_without_import_jobs(tmp_path):
     (tmp_path / "wal").mkdir()
     (tmp_path / "wal" / "log").write_bytes(b"abcde")
     (tmp_path / ".eegdb-client.lock").write_bytes(b"xx")
     api = Maintenance(local(tmp_path))
     stats = api.stats()
     assert stats["bytes"] == 5 and stats["files"] == 1
-    assert stats["studies"] == 1 and stats["pending_edf_imports"] == 1
-    row = api.jobs()[0]
-    assert api.resume(row)["status"] == "completed"
-    api.query.storage.pending[0]["last_record"] = 6
-    with pytest.raises(ValueError, match="changed"):
-        api.cancel(row)
-    assert not api.query.storage.canceled
+    assert stats["studies"] == 1
+    assert api.jobs() == []
+    assert "1 study" in summary(stats)
+    host = Host(local(tmp_path))
+    assert host.page.table.isHidden()
+    host.close()
 
 
-def test_cancellation_requires_explicit_confirmation(tmp_path, monkeypatch):
-    source = local(tmp_path)
+def test_cancellation_requires_explicit_confirmation(monkeypatch):
+    source = Remote()
     host = Host(source)
     page = host.page
     page._refresh()
@@ -115,16 +101,16 @@ def test_cancellation_requires_explicit_confirmation(tmp_path, monkeypatch):
     assert page.cancel_button.isEnabled()
 
     def refuse(parent, title, text, *args):
-        assert "partial study partial" in text
+        assert "server job j" in text
         assert args[-1] == QMessageBox.StandardButton.No
         return QMessageBox.StandardButton.No
 
     monkeypatch.setattr(QMessageBox, "question", refuse)
-    page._action("cancel")
-    assert source.storage.canceled == []
+    page._cancel_job()
+    assert source.state == "running"
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
-    page._action("cancel")
-    assert source.storage.canceled == ["job"] and page.table.rowCount() == 0
+    page._cancel_job()
+    assert source.state == "canceled" and not page.cancel_button.isEnabled()
     host.close()
 
 

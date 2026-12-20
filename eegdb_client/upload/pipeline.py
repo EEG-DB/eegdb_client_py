@@ -1,11 +1,9 @@
-"""TCP upload pipeline: SourceFile -> CreateStudy -> WriteBatch -> Events -> Flush.
+"""TCP and embedded upload pipeline: SourceFile -> CreateStudy -> WriteBatch -> Events -> Flush.
 
 Batches are written in time-interleaved order (all channels for window t, then t+1),
-matching EDF import's multi-channel time blocks so memtable flush can form the same
-SSTable block shape.
+so the storage engine can group channels by time during flush.
 
-FLOAT channels are uploaded as-is; compression / µV lossy quantize is done by the
-EEGDB server via eegdb-codec (pkg/codec), not the Python client.
+FLOAT channels are uploaded as-is. The storage engine compresses them at flush time.
 Download may optionally use TCP ReadCompressedBatch + local eegdb_codec decode
 (--local-decode).
 """

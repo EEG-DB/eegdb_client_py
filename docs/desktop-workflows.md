@@ -90,7 +90,7 @@ if result.averages:
 
 在 **Maintenance** 查看 **Statistics**。**Quick check** 核对元数据和文件引用，**Full check** 还会读取本地数据块并验证校验和。检查本身不会修复或删除文件。用 **Save JSON…** 保存结果。
 
-远程完整性检查和任务管理需要管理员权限。用 **Refresh list** 和 **Details** 查看后台任务。**Resume import** 用于本地挂起的 EDF/BDF 导入。**取消本地导入任务会删除未完成的记录，也可能删除该任务托管的源文件**，请先核对任务和 Study ID。
+远程完整性检查和任务管理需要管理员权限。用 **Refresh list** 和 **Details** 查看后台任务。本地文件上传中断后，可在上传页重新选择相同文件和目标以续传。
 
 ## 13. 整理和导出 BIDS EEG 数据集
 

@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from unittest.mock import Mock
 
+from eegdb_client import EEGDBStorageClient, EEGDBTCPClient
 from eegdb_client.models import DT_INT16, DT_INT24, DT_INT64, Event
 from eegdb_client.protocol.v1 import protocol_pb2 as protocol
-from eegdb_client.transport.tcp_client import EEGDBTCPClient
-from eegdb_client.transport.storage_client import EEGDBStorageClient
+from eegdb_client.upload import default_checkpoint_path
 
 
 class FakeStorage:
@@ -55,6 +55,19 @@ class FakeStorage:
 
     def flush(self, study_id):
         return None
+
+
+def test_upload_checkpoint_is_scoped_to_backend_and_database(monkeypatch, tmp_path):
+    monkeypatch.setattr("eegdb_client.upload.checkpoint.user_state_dir", lambda *a, **kw: tmp_path)
+    path = str(tmp_path / "recording.edf")
+    clients = [
+        EEGDBStorageClient(tmp_path / "one"),
+        EEGDBStorageClient(tmp_path / "two"),
+        EEGDBTCPClient("localhost", 8081, database="one"),
+        EEGDBTCPClient("localhost", 8081, database="two"),
+    ]
+    checkpoints = {default_checkpoint_path(path, client) for client in clients}
+    assert len(checkpoints) == len(clients)
 
 
 def test_embedded_client_adapts_storage_api(monkeypatch, tmp_path):

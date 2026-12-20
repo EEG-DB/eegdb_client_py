@@ -57,7 +57,6 @@ class Maintenance:
             return self.query.stats()
         usage = directory_usage(self.query.client.path)
         usage["studies"] = len(self.query.storage.list_studies() or [])
-        usage["pending_edf_imports"] = len(self.query.storage.list_edf_import_jobs() or [])
         return usage
 
     def check(self, quick=False, cancel_event=None):
@@ -68,50 +67,27 @@ class Maintenance:
 
     def jobs(self):
         if self.local:
-            return [
-                dict(row, type="edf_import", status="pending")
-                for row in self.query.storage.list_edf_import_jobs() or []
-            ]
+            return []
         return self.query.list_jobs().get("jobs") or []
 
     def job(self, job_id):
-        if not self.local:
-            return self.query.get_job(job_id)
-        for row in self.jobs():
-            if row["job_id"] == job_id:
-                return row
-        raise ValueError("Pending import no longer exists. Refresh jobs.")
+        if self.local:
+            raise ValueError("Job management requires a server connection.")
+        return self.query.get_job(job_id)
 
     def _current(self, row):
         current = self.job(row["job_id"])
         if any(
             current.get(key) != row.get(key)
-            for key in ("job_id", "created_at", "study_id", "type", "last_record")
+            for key in ("job_id", "created_at", "study_id", "type")
         ):
             raise ValueError("Job changed. Refresh the list before continuing.")
         if current.get("status") not in {"pending", "running"}:
             raise ValueError("Job is already finished. Refresh the list.")
 
-    def resume(self, row):
-        if not self.local:
-            raise ValueError("Only local EDF imports can be resumed here")
-        self._current(row)
-        result = self.query.storage.resume_edf_import(row["job_id"])
-        return dict(
-            job_id=row["job_id"],
-            type="edf_import",
-            study_id=row["study_id"],
-            status="completed" if result["complete"] else "pending",
-            resume_job_id=result.get("resume_job_id"),
-        )
-
     def cancel(self, row):
-        """Cancel a job. Local cancellation deletes the associated partial study."""
         self._current(row)
-        if not self.local:
-            return self.query.cancel_job(row["job_id"])
-        self.query.storage.cancel_edf_import(row["job_id"])
-        return dict(row, status="canceled")
+        return self.query.cancel_job(row["job_id"])
 
 
 def summary(data):
@@ -130,7 +106,8 @@ def summary(data):
         return f"{data['type']}   ·   {data['job_id']}   ·   {data['status']}   {data.get('error', '')}"
     if "bytes" in data:
         return (
-            f"{data['studies']} studies   ·   {data['files']} files   ·   "
-            f"{data['bytes'] / 1024**2:.2f} MiB   ·   {data['pending_edf_imports']} pending imports"
+            f"{data['studies']} {'study' if data['studies'] == 1 else 'studies'}   ·   "
+            f"{data['files']} {'file' if data['files'] == 1 else 'files'}   ·   "
+            f"{data['bytes'] / 1024**2:.2f} MiB"
         )
     return "Database statistics"

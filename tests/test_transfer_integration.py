@@ -1,14 +1,16 @@
 """End-to-end checks against a temporary database or a dedicated test server."""
 
 import os
+from datetime import datetime
 
 import numpy as np
+import pyedflib
 import pytest
 
+from eegdb_client import EEGDBStorageClient, EEGDBTCPClient
 from eegdb_client.download.fetcher import download_study
 from eegdb_client.models import ChannelDef, SourceFile
-from eegdb_client.transport.storage_client import EEGDBStorageClient
-from eegdb_client.transport.tcp_client import EEGDBTCPClient
+from eegdb_client.readers import load_source_file
 from eegdb_client.upload.pipeline import upload_source_file
 
 
@@ -26,6 +28,47 @@ def transfer_client(request, tmp_path):
         client = EEGDBTCPClient("127.0.0.1", int(port), tls_verify=False)
     with client:
         yield client
+
+
+@pytest.mark.parametrize("fmt, file_type, bits", [
+    ("edf", pyedflib.FILETYPE_EDFPLUS, 16),
+    ("bdf", pyedflib.FILETYPE_BDFPLUS, 24),
+])
+def test_recording_roundtrip(transfer_client, tmp_path, fmt, file_type, bits):
+    """Both backends receive the same typed batches, clocks and events."""
+    path = str(tmp_path / f"input.{fmt}")
+    start = datetime(2025, 1, 2, 3, 4, 5)
+    rates = [16, 32]
+    limit = 1 << (bits - 1)
+    samples = [np.tile(np.array([-limit, -1, 0, limit - 1], np.int32), rate // 2)
+               for rate in rates]
+    with pyedflib.EdfWriter(path, len(rates), file_type=file_type) as writer:
+        writer.setStartdatetime(start)
+        for i, rate in enumerate(rates):
+            writer.setSamplefrequency(i, rate)
+            writer.setDigitalMinimum(i, -limit)
+            writer.setDigitalMaximum(i, limit - 1)
+        writer.writeSamples(samples, digital=True)
+        writer.writeAnnotation(0.25, 0.125, "S1")
+
+    checkpoint = tmp_path / "upload.json"
+    sid = upload_source_file(transfer_client, load_source_file(path),
+                             batch_seconds=0.5, checkpoint_path=checkpoint)
+    try:
+        assert not checkpoint.exists()
+        study = transfer_client.get_study(sid)
+        assert study["source_file"]["format"] == fmt
+        output = str(tmp_path / f"output.{fmt}")
+        download_study(transfer_client, sid, output, fmt, batch_size=7)
+        with pyedflib.EdfReader(output) as reader:
+            assert reader.getStartdatetime() == start
+            assert reader.getSampleFrequencies().tolist() == rates
+            for i, data in enumerate(samples):
+                np.testing.assert_array_equal(reader.readSignal(i, digital=True), data)
+            onset, duration, code = reader.readAnnotations()
+            assert (onset.tolist(), duration.tolist(), code.tolist()) == ([0.25], [0.125], ["S1"])
+    finally:
+        transfer_client.delete_study(sid)
 
 
 def test_sparse_roundtrip(transfer_client, tmp_path):

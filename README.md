@@ -4,6 +4,30 @@
 
 Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegdb/eeg-db). Supports EEG and MEG (FIF) data. Upload EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF, download EDF/BDF/FIF/NPZ, and query events, epochs, and quality.
 
+## 选择连接方式 / Choose a backend
+
+| 模式 / Mode | CLI | 桌面端 / Desktop | Python SDK |
+| --- | --- | --- | --- |
+| TCP（默认 / default） | `--backend tcp --host localhost --port 8081` | Remote server | `EEGDBTCPClient` |
+| [本地嵌入式存储 / Embedded storage](#embedded-local-storage) | `--backend local --storage-path ./recording-db` | Local directory | `EEGDBStorageClient` |
+
+两种模式都由客户端解析 EDF/BDF，分批写入样本和事件。TCP 模式连接运行中的服务端。本地模式需要安装 `eegdb-storage`，可离线使用，数据库目录由当前进程独占。默认上传检查点按文件和目标分别保存。
+
+Both backends use the same file reader and batch upload pipeline. TCP connects to a running server. Embedded mode uses the optional `eegdb-storage` package and opens a local directory exclusively, without a server. Upload checkpoints are scoped to the file and destination.
+
+```python
+from eegdb_client import EEGDBStorageClient, EEGDBTCPClient
+from eegdb_client.readers import load_source_file
+from eegdb_client.upload import upload_source_file
+
+client = EEGDBStorageClient("./recording-db")
+# Alternatively, connect with an existing session token
+# client = EEGDBTCPClient("localhost", 8081, database="default", access_token=token)
+with client:
+    study_id = upload_source_file(client, load_source_file("recording.edf"))
+    print(client.get_study(study_id)["name"])
+```
+
 ## 科研数据接口 / Research data APIs
 
 以下接口共用一个指向远程数据库的 `EEGDBQueryClient`，按当前账号的权限访问。
@@ -100,7 +124,7 @@ unset EEGDB_PASSWORD
 
 Run `eegdb-client --help` for directory, BIDS, LSL, and multi-study export commands.
 
-上传默认支持断点续传。每个时间窗口上传完毕后，客户端一次保存所有通道的下一索引。恢复时逐块核对已写入的样本，包括上次未完成窗口内各通道的实际写入进度。目标已被改写时停止上传。对相同文件和目标重试时，会继续使用服务端尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
+两种模式默认支持断点续传。每个时间窗口上传完毕后，客户端一次保存所有通道的下一索引。恢复时逐块核对已写入的样本，包括上次未完成窗口内各通道的实际写入进度。目标已被改写时停止上传。对相同文件和目标重试时，会继续使用目标库中尚未完成的 Study。使用 `--no-resume` 从头上传，或使用 `--checkpoint PATH` 指定单文件检查点位置。`import-dir` 在个别文件失败后会继续处理其他文件，重新运行相同命令可续传未完成的文件。
 
 Uploads are resumable by default. The client saves all channel positions once per completed time window. On retry, it verifies the stored prefix of each channel against the source, including any writes in the interrupted window, before continuing the same Study. Use `--no-resume` to start without recovery, or `--checkpoint PATH` to choose the single-file upload checkpoint location. `import-dir` continues after individual failures; rerunning the same command resumes incomplete files.
 
@@ -127,9 +151,9 @@ Supported upload formats: `.edf`, `.bdf`, `.fif`, BrainVision (`.vhdr`), EEGLAB 
 
 Uploads read signal windows on demand. Downloads stage batches in temporary disk-backed arrays before writing the selected format, so transfer memory usage does not grow with the full recording size. Downloads therefore need temporary disk space roughly equal to the uncompressed signal data.
 
-FLOAT频道在TCP上以-s方式上传. Compression,包括`uv0.1`损失的FLOAT压缩,被配置在EEGDB服务器上.
+客户端通过 TCP 原样上传浮点样本。服务端统一在 Flush 时执行无损压缩。
 
-FLOAT channels are uploaded as-is over TCP. Compression, including `uv0.1` lossy FLOAT compression, is configured on the EEGDB server.
+The client uploads floating-point samples as-is over TCP. The server applies lossless compression at flush time.
 
 共同选项 : `--host` ,  `--port` ,  `--database` ,  `--http-url` ,  `--username` ,  `--password` ,以及 `-v` 。使用时 `--insecure-skip-tls-verify` 仅持有本地自签名的开发证书。
 

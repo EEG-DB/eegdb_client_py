@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EEG-DB/eegdb-storage
-          ref: 71545125fc466aa3493e2ba8f7192400333e85ba
+          ref: 6a17dfb41f00bc663d9bf544d30dd9413569a1dd
           path: storage-source
           persist-credentials: false
       - uses: actions/setup-go@v5

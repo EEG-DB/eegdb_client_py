@@ -1,4 +1,4 @@
-"""TCP download pipeline: query study -> ReadBatch / ReadCompressedBatch -> local file."""
+"""Download a study from a TCP server or embedded storage to a local file."""
 
 from __future__ import annotations
 
