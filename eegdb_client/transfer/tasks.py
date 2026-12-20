@@ -144,7 +144,7 @@ def _session(client):
     return EEGDBTCPClient(
         client.host, client.port, database=client.database, username=client.username,
         password=client.password, access_token=client.access_token,
-        http_url=client.http_url, tls_verify=client.tls_verify,
+        http_url=client.http_url, tls_verify=client.tls_verify, ca_file=client.ca_file,
     )
 
 

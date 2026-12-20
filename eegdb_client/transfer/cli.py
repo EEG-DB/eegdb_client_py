@@ -13,8 +13,6 @@ def register_commands(sub, client_factory):
         options = vars(args).copy()
         options.update({k.removeprefix("target_"): v for k, v in vars(args).items()
                         if k.startswith("target_")})
-        if options["backend"] == "tcp" and not options["http_url"]:
-            options["http_url"] = f"https://{options['host']}:8080"
         with client_factory(args) as source, client_factory(Namespace(**options)) as target:
             result = migrate_study(source, target, args.study_id, args.manifest)
             print(json.dumps(result, ensure_ascii=False))
@@ -31,7 +29,9 @@ def register_commands(sub, client_factory):
     p.add_argument("--target-http-url", default="")
     p.add_argument("--target-username", default="")
     p.add_argument("--target-password", default="")
-    p.add_argument("--target-insecure-skip-tls-verify", action="store_true")
+    trust = p.add_mutually_exclusive_group()
+    trust.add_argument("--target-ca-file", help="PEM CA file for the destination")
+    trust.add_argument("--target-insecure-skip-tls-verify", action="store_true")
     p.set_defaults(func=migrate)
 
     def selected(args):

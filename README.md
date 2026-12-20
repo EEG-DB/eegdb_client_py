@@ -46,7 +46,7 @@ Use the remote HTTP query client for these APIs. NumPy access works without PyTo
 
 ## 从源码安装 / Install from source
 
-需要 Python 3.10 或更新版本。远程命令连接已运行的 [EEGDB 服务端](https://github.com/eegdb/eeg-db)。本地 TLS 证书、管理员账户和合成 EDF 文件的准备步骤见服务端快速开始。
+需要 Python 3.10 或更新版本。远程命令连接已运行的 [EEGDB 服务端](https://github.com/eegdb/eeg-db)。服务端首次启动自动生成证书。管理员账户和合成 EDF 文件的准备步骤见服务端快速开始。
 
 Use Python 3.10 or newer. Remote commands connect to a running [EEGDB server](https://github.com/eegdb/eeg-db). See its quickstart for a local TLS certificate, administrator account, and synthetic EDF file.
 
@@ -100,12 +100,11 @@ Select studies in **Browse** to inspect waveforms, annotate events, run batch qu
 
 ## 命令行 / CLI
 
-这些 Bash 示例使用服务器快速启动及其开发证书。 对于远程服务器, 请设置主机 HTTPS 端点, 并设置与您的部署匹配的账户 。
+本机客户端与服务端在同一系统账户下运行时，通过 `localhost`、`127.0.0.1` 或 `::1` 连接会自动加载对应端口的公开 CA。远程连接使用系统信任的证书，或从管理员处安全取得 `ca.crt`。通过 CLI 的 `--ca-file`、桌面连接页的 **CA file**、Python 构造参数 `ca_file` 或环境变量 `EEGDB_CA_FILE` 指定 PEM 文件。HTTPS 和 TCP 都会验证主机名。迁移目标可单独设置 `--target-ca-file`。
 
-These Bash examples use the server quickstart and its development certificate. For a remote server, set the host, HTTPS endpoint, and account to match your deployment.
+For local clients running under the server's OS account, the client discovers the public CA by port for `localhost`, `127.0.0.1` and `::1`. Remote clients can use system trust or an administrator-provided PEM file via `--ca-file`, **CA file** in the desktop app, the Python `ca_file` keyword, or `EEGDB_CA_FILE`. Both HTTPS and TCP verify hostnames. Use `--target-ca-file` for a separate migration destination.
 
 ```bash
-export SSL_CERT_FILE=/absolute/path/to/eegdb/tls.crt
 read -rsp 'EEGDB password: ' EEGDB_PASSWORD; printf '\n'
 eegdb() {
   eegdb-client --host localhost --http-url https://localhost:8080 \
@@ -155,9 +154,12 @@ Uploads read signal windows on demand. Downloads stage batches in temporary disk
 
 The client uploads floating-point samples as-is over TCP. The server applies lossless compression at flush time.
 
-共同选项 : `--host` ,  `--port` ,  `--database` ,  `--http-url` ,  `--username` ,  `--password` ,以及 `-v` 。使用时 `--insecure-skip-tls-verify` 仅持有本地自签名的开发证书。
+远程私有 CA 示例 / Remote server with a private CA
 
-Common options: `--host`, `--port`, `--database`, `--http-url`, `--username`, `--password`, and `-v`. Use `--insecure-skip-tls-verify` only with a local self-signed development certificate.
+```bash
+eegdb-client --host db.example.org --http-url https://db.example.org:8080 \
+  --ca-file /path/to/ca.crt --username admin --password "$EEGDB_PASSWORD" health
+```
 
 <a id="embedded-local-storage"></a>
 

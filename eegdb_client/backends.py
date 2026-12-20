@@ -29,7 +29,7 @@ def query_for(client):
     return EEGDBQueryClient(
         client.http_url or f"https://{client.host}:8080",
         database=client.database, username=client.username, password=client.password,
-        access_token=client.access_token, tls_verify=client.tls_verify,
+        access_token=client.access_token, tls_verify=client.tls_verify, ca_file=client.ca_file,
     )
 
 

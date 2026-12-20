@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import json
 import socket
-import ssl
 import struct
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.request import Request, urlopen
@@ -13,6 +12,7 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 from ..codec_local import PAYLOAD_VERSION
+from ..tls import https_context, tls_context
 from ..models import DT_INT16, Event
 from ..protocol.v1 import protocol_pb2 as protocol
 from .base import numpy_dtype, sample_array
@@ -50,6 +50,7 @@ class EEGDBTCPClient:
         access_token: str = "",
         http_url: str = "",
         tls_verify: bool = True,
+        ca_file: str | None = None,
     ):
         self.host = host
         self.port = port
@@ -62,6 +63,7 @@ class EEGDBTCPClient:
         self.access_token = access_token
         self.http_url = http_url.rstrip("/")
         self.tls_verify = tls_verify
+        self.ca_file = ca_file
         self._sock: Optional[socket.socket] = None
         self._next_request_id = 1
 
@@ -70,7 +72,7 @@ class EEGDBTCPClient:
         return self._sock is not None
 
     def connect(self) -> None:
-        """建立 TLS TCP 会话，并在服务端要求时提交短期访问 token。"""
+        """建立 TLS TCP 会话，并在服务端要求时提交会话 token。"""
         logger.info(
             "connecting to EEGDB host=%s port=%s database=%s",
             self.host,
@@ -80,11 +82,8 @@ class EEGDBTCPClient:
         self.close()
         if not self.access_token and self.username and self.password:
             self.access_token = self._login()
+        context = tls_context(self.host, self.port, self.tls_verify, self.ca_file)
         raw_sock = socket.create_connection((self.host, self.port), timeout=CONNECT_TIMEOUT)
-        context = ssl.create_default_context()
-        if not self.tls_verify:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
         sock = context.wrap_socket(raw_sock, server_hostname=self.host)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(IO_TIMEOUT)
@@ -132,10 +131,7 @@ class EEGDBTCPClient:
             raise TCPError(0, "HTTPS is required for username/password login")
         body = json.dumps({"username": self.username, "password": self.password}).encode("utf-8")
         url = f"{self.http_url}/api/v1/auth/login"
-        context = ssl.create_default_context()
-        if not self.tls_verify:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
+        context = https_context(url, self.tls_verify, self.ca_file)
         try:
             with urlopen(Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST"), timeout=CONNECT_TIMEOUT, context=context) as response:
                 token = json.loads(response.read().decode("utf-8")).get("access_token", "")

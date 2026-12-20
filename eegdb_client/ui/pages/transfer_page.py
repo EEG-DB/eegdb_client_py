@@ -10,6 +10,7 @@ from ..page_layout import page_layout
 from ...transfer.migrate import migrate_study
 from ...transfer.bids import list_bids, assign_bids, export_bids
 from ...transfer.selection import export_range
+from ...tls import default_https_url
 from ...transport import EEGDBStorageClient, EEGDBTCPClient
 from ..workers import Worker
 
@@ -63,10 +64,12 @@ class TransferPage(QWidget):
         self.port.setText("8081")
         self.database.setText("default")
         self.url, self.username, self.password = LineEdit(), LineEdit(), LineEdit()
+        self.ca = LineEdit()
+        self.ca.setPlaceholderText("Optional path to a PEM certificate")
         self.url.setPlaceholderText("Default https://host:8080")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         for label, field in [("Host", self.host), ("TCP port", self.port), ("Database", self.database),
-                             ("HTTPS URL", self.url), ("User", self.username), ("Password", self.password)]:
+                             ("HTTPS URL", self.url), ("CA file", self.ca), ("User", self.username), ("Password", self.password)]:
             server.addRow(label, field)
         self.manifest = LineEdit()
         self.manifest.setPlaceholderText("Select the same JSON file to resume or verify")
@@ -151,7 +154,8 @@ class TransferPage(QWidget):
                     raise ValueError("Enter the target server host")
                 destination = EEGDBTCPClient(host, int(self.port.text()), database=self.database.text(),
                                              username=self.username.text(), password=self.password.text(),
-                                             http_url=self.url.text().strip() or f"https://{host}:8080")
+                                             ca_file=self.ca.text().strip() or None,
+                                             http_url=self.url.text().strip() or default_https_url(host))
         except ValueError as exc:
             self.output.setPlainText(str(exc))
             return

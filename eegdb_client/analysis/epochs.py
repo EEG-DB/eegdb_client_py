@@ -78,6 +78,7 @@ class EEGDBEpochs:
         password: str = "",
         access_token: str = "",
         tls_verify: bool = True,
+        ca_file: str | None = None,
     ) -> "EEGDBEpochs":
         from ..query_client import EEGDBQueryClient
 
@@ -89,6 +90,7 @@ class EEGDBEpochs:
             password=password,
             access_token=access_token,
             tls_verify=tls_verify,
+            ca_file=ca_file,
         )
         return cls.from_server(
             client,

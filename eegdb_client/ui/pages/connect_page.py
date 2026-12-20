@@ -26,6 +26,7 @@ from qfluentwidgets import (
 from ..page_layout import page_layout
 from ...transport.storage_client import EEGDBStorageClient
 from ..workers import Worker
+from ...tls import default_https_url
 from ...transport.tcp_client import EEGDBTCPClient
 
 if TYPE_CHECKING:
@@ -80,6 +81,8 @@ class ConnectPage(QWidget):
         form.addRow("Directory", line)
         self.http = LineEdit()
         self.http.setPlaceholderText("Default https://<host>:8080")
+        self.ca = LineEdit()
+        self.ca.setPlaceholderText("Optional path to a PEM certificate")
         self.host_edit = LineEdit()
         self.host_edit.setPlaceholderText("127.0.0.1")
         self.host_edit.setClearButtonEnabled(True)
@@ -102,6 +105,7 @@ class ConnectPage(QWidget):
         form.addRow(BodyLabel("Host"), self.host_edit)
         form.addRow("TCP port", self.port_spin)
         form.addRow("HTTPS endpoint", self.http)
+        form.addRow("CA file", self.ca)
         form.addRow(BodyLabel("Database"), self.database_edit)
         form.addRow(BodyLabel("Username"), self.username_edit)
         form.addRow(BodyLabel("Password"), self.password_edit)
@@ -124,7 +128,7 @@ class ConnectPage(QWidget):
         root.addWidget(card)
         root.addStretch()
 
-        self.remote_fields = [self.host_edit, self.port_spin, self.http, self.database_edit,
+        self.remote_fields = [self.host_edit, self.port_spin, self.http, self.ca, self.database_edit,
                               self.username_edit, self.password_edit]
         self._load_settings()
         self.profile.activated.connect(self._load_profile)
@@ -177,6 +181,7 @@ class ConnectPage(QWidget):
         self.database_edit.setText(profile.get("database", "default"))
         self.username_edit.setText(profile.get("username", ""))
         self.http.setText(profile.get("http", ""))
+        self.ca.setText(profile.get("ca_file", ""))
 
     def _load_settings(self) -> None:
         self.host_edit.setText(self._settings.value("host", "127.0.0.1", type=str) or "127.0.0.1")
@@ -192,7 +197,7 @@ class ConnectPage(QWidget):
             self.profiles[name] = (dict(local=True, path=str(self.client().path)) if local else
                 dict(local=False, host=self.host_edit.text().strip(), port=self.port_spin.value(),
                      database=self.database_edit.text().strip(), username=self.username_edit.text().strip(),
-                     http=self.http.text().strip()))
+                     http=self.http.text().strip(), ca_file=self.ca.text().strip()))
             self._settings.setValue("profiles", json.dumps(self.profiles))
             if self.profile.findText(name) == -1:
                 self.profile.addItem(name)
@@ -223,7 +228,7 @@ class ConnectPage(QWidget):
         host = self.host_edit.text().strip()
         if not host:
             raise ValueError("Enter a server host")
-        url = self.http.text().strip() or f"https://{host}:8080"
+        url = self.http.text().strip() or default_https_url(host)
         parts = urlsplit(url)
         if (parts.scheme != "https" or not parts.hostname or parts.username is not None
                 or parts.query or parts.fragment):
@@ -231,7 +236,8 @@ class ConnectPage(QWidget):
         return EEGDBTCPClient(host, self.port_spin.value(),
                               database=self.database_edit.text().strip(),
                               username=self.username_edit.text().strip(),
-                              password=self.password_edit.text(), http_url=url)
+                              password=self.password_edit.text(), http_url=url,
+                              ca_file=self.ca.text().strip() or None)
 
     def _connect(self):
         try:

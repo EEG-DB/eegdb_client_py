@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import ssl
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 import numpy as np
+
+from .tls import https_context
 
 
 class EEGDBQueryClient:
@@ -23,6 +24,7 @@ class EEGDBQueryClient:
         password: str = "",
         access_token: str = "",
         tls_verify: bool = True,
+        ca_file: str | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         database = database.strip()
@@ -31,6 +33,7 @@ class EEGDBQueryClient:
         self.database = database
         self.api_base = f"/api/v1/databases/{quote(database, safe='')}"
         self.timeout = timeout
+        self.ca_file = ca_file
         self.username, self.password, self.access_token, self.tls_verify = username, password, access_token, tls_verify
 
     def login(self) -> str:
@@ -379,9 +382,7 @@ class EEGDBQueryClient:
             return resp.read()
 
     def _ssl_context(self):
-        context = ssl.create_default_context()
-        if not self.tls_verify: context.check_hostname = False; context.verify_mode = ssl.CERT_NONE
-        return context
+        return https_context(self.base_url, self.tls_verify, self.ca_file)
 
     def _open(self, request: Request):
         if self.base_url.startswith("https://"):

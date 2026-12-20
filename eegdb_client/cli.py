@@ -11,6 +11,7 @@ from .logging_config import configure_logging, install_exception_hook
 from .models import StudyAttrs
 from .readers import load_source_file, record_lsl
 from .readers.bids import attach_bids_events, discover_bids_recordings
+from .tls import default_https_url
 from .transport import EEGDBStorageClient, EEGDBTCPClient, TransferClient
 from .upload.pipeline import upload_source_file
 from .transfer.cli import register_commands
@@ -25,8 +26,9 @@ def _tcp_client(args: argparse.Namespace) -> EEGDBTCPClient:
         database=args.database,
         username=args.username,
         password=args.password,
-        http_url=args.http_url,
+        http_url=args.http_url or default_https_url(args.host),
         tls_verify=not args.insecure_skip_tls_verify,
+        ca_file=args.ca_file,
     )
 
 
@@ -233,10 +235,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument("--database", default="default", help="Database name (default: default)")
-    parser.add_argument("--http-url", default="https://127.0.0.1:8080", help="HTTPS login endpoint")
+    parser.add_argument("--http-url", default="", help="HTTPS login endpoint (default: https://HOST:8080)")
     parser.add_argument("--username", default="", help="Account username")
     parser.add_argument("--password", default="", help="Account password")
-    parser.add_argument("--insecure-skip-tls-verify", action="store_true", help="development only")
+    trust = parser.add_mutually_exclusive_group()
+    trust.add_argument("--ca-file", help="PEM CA file for HTTPS and TLS TCP")
+    trust.add_argument("--insecure-skip-tls-verify", action="store_true", help="development only")
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument(
         "--log-file",
