@@ -64,11 +64,11 @@ After installing the `gui` extra, start the desktop client with this command.
 eegdb-client-gui
 ```
 
-在 **Connect** 打开本地数据库目录或连接远程服务器。远程认证通过 HTTPS 登录，随后使用短期令牌建立 TLS TCP 会话。可保存连接配置，密码不会保存。
+在 **Connect** 打开本地数据库目录或连接远程服务器。远程认证通过 HTTPS 登录，随后使用会话令牌建立 TLS TCP 会话。可保存连接配置，密码不会保存。
 
 从 **Browse** 选择记录，查看波形、标注事件、批量质控或分析频谱和 ERP。用 **Transfer** 在数据库之间复制记录、导出选区或整理 BIDS EEG 数据集。
 
-Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in over HTTPS and uses a short-lived token for the TLS TCP session. Saved profiles omit passwords.
+Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in over HTTPS and uses a session token for the TLS TCP session. Saved profiles omit passwords.
 
 Select studies in **Browse** to inspect waveforms, annotate events, run batch quality checks, or analyze spectra and ERPs. Use **Transfer** to copy studies between databases, export a selection, or prepare a BIDS EEG dataset.
 
@@ -270,9 +270,9 @@ for channel_id, samples in arrays.items():
 
 ## 身份认证 / Authentication
 
-EEGDB使用全局账户和TLS. 客户端将用户名和密码发布到`https://HOST:HTTP_PORT/api/v1/auth/login`, 接收了短寿命访问令牌, 然后在 TLS TCP 连接上作为 `AuthRequest.access_token` 发送. Tokens 过期并停止工作, 当账户被禁用时, 用户身份是全局的, 而普通用户每个数据库都收到读取或写入权限。 管理员可以访问每个数据库和所有进程/ 账户管理接口。 Grant 更改会立即影响现有的令牌 。
+客户端通过 `https://HOST:HTTP_PORT/api/v1/auth/login` 登录。HTTP 请求携带 Bearer token，TLS TCP 握手时通过 `AuthRequest.access_token` 提交同一个 token。通过授权的请求会自动延长会话空闲期限（默认 15 分钟）。会话过期后需重新登录。普通用户的读写权限按数据库授予，管理员可以访问全部数据库和管理接口。撤销会话、禁用账户或更改授权会影响后续请求。
 
-EEGDB uses global accounts and TLS. The client posts the username and password to `https://HOST:HTTP_PORT/api/v1/auth/login`, receives a short-lived access token, then sends it as `AuthRequest.access_token` on the TLS TCP connection. Tokens expire and stop working immediately when the account is disabled. User identities are global, while ordinary users receive read or write permission per database. Administrators can access every database and all process/account-management interfaces. Grant changes affect existing tokens immediately.
+The client signs in at `https://HOST:HTTP_PORT/api/v1/auth/login`. It sends the Bearer token with HTTP requests and in `AuthRequest.access_token` during the TLS TCP handshake. Authorized requests renew the idle timeout (15 minutes by default). Sign in again after the session expires. Ordinary users have per-database grants. Administrators can access all databases and management interfaces. Session revocation, account disabling and grant changes apply to subsequent requests.
 
 <a id="build-standalone-app"></a>
 

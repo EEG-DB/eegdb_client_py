@@ -51,9 +51,9 @@ Uploads are staggered by a time window instead of sending complete channels 0 an
   → _exchange 校验 request_id/database_id 和 error_response
 ```
 
-连接前先通过全局 HTTPS 登录接口提交账户密码，取得短期 token。TCP 使用 TLS；发送 handshake 后若服务端要求认证，客户端在 `AuthRequest.access_token` 中提交该 token。
+连接前先通过全局 HTTPS 登录接口提交账户密码，取得会话 token。TCP 使用 TLS；发送 handshake 后若服务端要求认证，客户端在 `AuthRequest.access_token` 中提交该 token。
 
-Submits the account password for a short time through the global HTTPS login interface before connecting. TCP uses TLS; sends handshake and if the service requires authentication, the client submits this token in `AuthRequest.access_token`.
+The client obtains a session token through HTTPS login before connecting. TCP uses TLS; sends handshake and if the service requires authentication, the client submits this token in `AuthRequest.access_token`.
 
 <a id="4-下载"></a>
 
