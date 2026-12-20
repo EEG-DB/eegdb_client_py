@@ -102,33 +102,21 @@ class ProtobufFrameTests(unittest.TestCase):
         self.assertEqual(metadata.size_bytes, 123)
         self.assertNotIn("stored_path", metadata.DESCRIPTOR.fields_by_name)
 
-    def test_global_account_login(self) -> None:
-        client = EEGDBTCPClient(
-            "localhost",
-            9000,
-            database="lab",
-            username="admin",
-            password="admin-password",
-            http_url="https://localhost:8080",
-        )
-        response = MagicMock()
-        response.read.return_value = b'{"access_token":"global-admin-token"}'
-        response.__enter__.return_value = response
-        with patch("eegdb_client.transport.tcp_client.urlopen", return_value=response) as urlopen_mock:
-            self.assertEqual(client._login(), "global-admin-token")
-        request = urlopen_mock.call_args.args[0]
-        self.assertEqual(request.full_url, "https://localhost:8080/api/v1/auth/login")
-
-    def test_password_login_requires_https(self) -> None:
-        client = EEGDBTCPClient(
-            "localhost",
-            9000,
-            username="writer",
-            password="writer-password",
-            http_url="http://localhost:8080",
-        )
-        with self.assertRaisesRegex(TCPError, "HTTPS"):
-            client._login()
+    def test_tls_password_login_and_token_reuse(self):
+        client = EEGDBTCPClient("localhost", 8081, username="admin", password="admin-password")
+        handshake = protocol.Envelope(handshake_response=protocol.HandshakeResponse(auth_required=True))
+        auth = protocol.Envelope(auth_response=protocol.AuthResponse(authenticated=True, access_token="issued"))
+        with patch("eegdb_client.transport.tcp_client.socket.create_connection"), patch(
+            "eegdb_client.transport.tcp_client.tls_context"
+        ) as tls, patch.object(client, "_exchange", side_effect=[handshake, auth, handshake, auth]) as exchange:
+            client.connect()
+            self.assertEqual(client.access_token, "issued")
+            self.assertEqual(exchange.call_args.args[0].auth_request,
+                             protocol.AuthRequest(username="admin", password="admin-password"))
+            client.connect()
+            self.assertEqual(exchange.call_args.args[0].auth_request, protocol.AuthRequest(access_token="issued"))
+            self.assertEqual(tls.return_value.wrap_socket.call_count, 2)
+            client.close()
 
     def test_edb_frame_round_trip(self) -> None:
         client = EEGDBTCPClient("localhost", 9000)

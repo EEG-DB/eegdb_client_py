@@ -88,11 +88,11 @@ After installing the `gui` extra, start the desktop client with this command.
 eegdb-client-gui
 ```
 
-在 **Connect** 打开本地数据库目录或连接远程服务器。远程认证通过 HTTPS 登录，随后使用会话令牌建立 TLS TCP 会话。可保存连接配置，密码不会保存。
+在 **Connect** 打开本地数据库目录或连接远程服务器。远程连接使用 TLS TCP 和 Protobuf 登录。可保存连接配置，密码不会保存。
 
 从 **Browse** 选择记录，查看波形、标注事件、批量质控或分析频谱和 ERP。用 **Transfer** 在数据库之间复制记录、导出选区或整理 BIDS EEG 数据集。
 
-Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in over HTTPS and uses a session token for the TLS TCP session. Saved profiles omit passwords.
+Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in using Protobuf over TLS TCP. Saved profiles omit passwords.
 
 Select studies in **Browse** to inspect waveforms, annotate events, run batch quality checks, or analyze spectra and ERPs. Use **Transfer** to copy studies between databases, export a selection, or prepare a BIDS EEG dataset.
 
@@ -296,9 +296,28 @@ for channel_id, samples in arrays.items():
 
 ## 身份认证 / Authentication
 
-客户端通过 `https://HOST:HTTP_PORT/api/v1/auth/login` 登录。HTTP 请求携带 Bearer token，TLS TCP 握手时通过 `AuthRequest.access_token` 提交同一个 token。通过授权的请求会自动延长会话空闲期限（默认 15 分钟）。会话过期后需重新登录。普通用户的读写权限按数据库授予，管理员可以访问全部数据库和管理接口。撤销会话、禁用账户或更改授权会影响后续请求。
+服务端默认仅开启 TLS TCP 8081。客户端使用 Protobuf 提交用户名和密码，后续连接可复用令牌。会话默认不因空闲过期。`EEGDBQueryClient` 仍需要在服务端开启 `server.http_enabled`。
 
-The client signs in at `https://HOST:HTTP_PORT/api/v1/auth/login`. It sends the Bearer token with HTTP requests and in `AuthRequest.access_token` during the TLS TCP handshake. Authorized requests renew the idle timeout (15 minutes by default). Sign in again after the session expires. Ordinary users have per-database grants. Administrators can access all databases and management interfaces. Session revocation, account disabling and grant changes apply to subsequent requests.
+TLS TCP on port 8081 is the default. The client sends credentials using Protobuf and can reuse the returned token. Idle expiry is disabled by default. The separate `EEGDBQueryClient` requires `server.http_enabled: true`.
+
+### 科研数据 / Research data
+
+`PersonRegistry`、`Annotations`、`Datasets`、`check_duplicates` 和 `read_windows` 均可使用已连接的 `EEGDBTCPClient`。直接调用下列方法可取得 Protobuf 响应。以下示例中的 `study_id` 和 `other_id` 表示两条记录。人员操作要求管理员权限。
+
+A connected `EEGDBTCPClient` returns typed Protobuf responses. The example uses two existing studies. Person operations require an administrator.
+
+```python
+person = client.person("LOOKUP", study_id=study_id)
+versions = client.annotation("HISTORY", study_id=study_id).versions
+duplicates = client.duplicates([study_id, other_id], mode="both")
+datasets = client.dataset("LIST").datasets
+windows = client.windows([
+    dict(study_id=s, channels=[0], idx_start=0, idx_end=256)
+    for s in (study_id, other_id)
+]).windows
+```
+
+[操作与权限 / Operations and permissions](https://github.com/EEG-DB/eeg-db/blob/main/docs/TCP_PROTOBUF_V1.md#research)
 
 <a id="build-standalone-app"></a>
 

@@ -7,6 +7,8 @@ from urllib.parse import quote
 
 from .query_client import EEGDBQueryClient
 
+from .transport.research import EEGDBTCPClient, manifest, metadata
+
 
 def _path(snapshot_id: str) -> str:
     if not snapshot_id.strip() or snapshot_id in {".", ".."}:
@@ -17,7 +19,7 @@ def _path(snapshot_id: str) -> str:
 class Datasets:
     """Publish explicit Study selections or existing Cohort search results."""
 
-    def __init__(self, client: EEGDBQueryClient):
+    def __init__(self, client: EEGDBQueryClient | EEGDBTCPClient):
         self.client = client
 
     def freeze(
@@ -45,17 +47,28 @@ class Datasets:
             if not item.get("study_id") or ("set_id" in item) != ("revision" in item):
                 raise ValueError("each study requires an ID and optionally set_id plus revision")
             selected.append(item)
+        if isinstance(self.client, EEGDBTCPClient):
+            return manifest(self.client.dataset("FREEZE", name=name, version=version, members=selected,
+                                                weights=list(weights), seed=seed).dataset)
         return self.client._request(
             "POST", "/api/v1/datasets",
             body=dict(name=name, version=version, members=selected, weights=list(weights), seed=seed),
         )
 
     def list(self) -> list[dict]:
+        if isinstance(self.client, EEGDBTCPClient):
+            return [metadata(row) for row in self.client.dataset("LIST").datasets]
         return self.client._request("GET", "/api/v1/datasets")
 
     def get(self, snapshot_id: str) -> dict:
+        if isinstance(self.client, EEGDBTCPClient):
+            return manifest(self.client.dataset("GET", snapshot_id=snapshot_id).dataset)
         return self.client._request("GET", _path(snapshot_id))
 
     def check(self, snapshot_id: str) -> dict:
         """Recheck current person links against the frozen split."""
+        if isinstance(self.client, EEGDBTCPClient):
+            report = metadata(self.client.dataset("CHECK", snapshot_id=snapshot_id).check)
+            report["overlap"] = [group["study_ids"] for group in report["overlap"]]
+            return report
         return self.client._request("GET", _path(snapshot_id) + "/check")

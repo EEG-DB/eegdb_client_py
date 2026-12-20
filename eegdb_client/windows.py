@@ -9,11 +9,13 @@ from fractions import Fraction
 import math
 import operator
 from typing import Iterable, Mapping
-from urllib.parse import quote
 
 import numpy as np
 
+from .datasets import Datasets
 from .query_client import EEGDBQueryClient
+from .transport.base import numpy_dtype
+from .transport.tcp_client import EEGDBTCPClient
 
 
 _DTYPES = {
@@ -116,13 +118,33 @@ def _window(request, result, snapshot_id):
     return SignalWindow(result["study_id"], snapshot_id, start, end, rate, refs, channels)
 
 
+def _tcp_window(window):
+    channels = []
+    for ch in window.channels:
+        dtype = numpy_dtype(ch.data_type).newbyteorder("<")
+        kind = "int24" if dtype.name == "int32" else dtype.name
+        if ch.reference_channel_ids:
+            kind = "rereferenced"
+        elif ch.physical:
+            kind = "physical"
+        channels.append(dict(
+            channel_id=ch.channel_id, unit=ch.unit, data_type=kind,
+            references=list(ch.reference_channel_ids), sample_count=ch.sample_count,
+            samples=np.frombuffer(ch.samples_le, dtype=dtype),
+            spans=[dict(start=s.start_index, end=s.start_index + s.sample_count) for s in ch.spans],
+        ))
+    return dict(study_id=window.study_id, idx_start=window.idx_start, idx_end=window.idx_end,
+                sample_rate=window.sample_rate, labels=window.labels, channels=channels,
+                sample_count=window.sample_count)
+
+
 def read_windows(
-    client: EEGDBQueryClient,
+    client: EEGDBQueryClient | EEGDBTCPClient,
     windows: Iterable[Mapping],
     *,
     snapshot_id: str = "",
 ) -> list[SignalWindow]:
-    """Read up to 256 windows in request order using a single database-scoped POST.
+    """Read up to 256 windows in request order using a single database-scoped request.
 
     Each mapping supplies study_id, channels and either idx_start/idx_end or
     recording-relative start_us/end_us. Optional fields are physical and references.
@@ -133,9 +155,13 @@ def read_windows(
         raise ValueError(f"expected 1 to {MAX_WINDOWS} windows")
     if not isinstance(snapshot_id, str):
         raise ValueError("snapshot_id must be a string")
-    response = client._request(
-        "POST", "/api/v1/windows", body={"snapshot_id": snapshot_id, "windows": requests}
-    )
+    if isinstance(client, EEGDBTCPClient):
+        reply = client.windows(requests, snapshot_id)
+        response = dict(snapshot_id=reply.snapshot_id, windows=[_tcp_window(w) for w in reply.windows])
+    else:
+        response = client._request(
+            "POST", "/api/v1/windows", body={"snapshot_id": snapshot_id, "windows": requests}
+        )
     if response.get("snapshot_id", "") != snapshot_id or len(response["windows"]) != len(requests):
         raise ValueError("unexpected snapshot or window count")
     return [_window(req, row, snapshot_id) for req, row in zip(requests, response["windows"])]
@@ -195,23 +221,23 @@ def _select_channels(member, requested):
 class WindowDataset:
     """Lazy map-style dataset over one split of a frozen manifest.
 
-    Use from_snapshot to load the manifest over HTTP, or pass a previously
+    Use from_snapshot to load the manifest, or pass a previously
     fetched manifest to the constructor. Indexing a window fetches only that
     range. get_batch supports random ordering, including duplicate indices.
     """
 
     @classmethod
-    def from_snapshot(cls, client: EEGDBQueryClient, snapshot_id: str, **kwargs):
+    def from_snapshot(cls, client: EEGDBQueryClient | EEGDBTCPClient, snapshot_id: str, **kwargs):
         if not snapshot_id:
             raise ValueError("snapshot_id is required")
-        manifest = client._request("GET", f"/api/v1/datasets/{quote(snapshot_id, safe='')}")
+        manifest = Datasets(client).get(snapshot_id)
         if manifest.get("snapshot_id") != snapshot_id:
             raise ValueError("snapshot ID differs from request")
         return cls(client, manifest, **kwargs)
 
     def __init__(
         self,
-        client: EEGDBQueryClient,
+        client: EEGDBQueryClient | EEGDBTCPClient,
         manifest: Mapping,
         *,
         split: str,

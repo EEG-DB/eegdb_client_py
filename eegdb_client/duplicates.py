@@ -7,6 +7,8 @@ from typing import Any, Iterable
 
 from .query_client import EEGDBQueryClient
 
+from .transport.research import EEGDBTCPClient, metadata
+
 
 def _groups(rows: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
     by_hash = defaultdict(list)
@@ -22,13 +24,13 @@ def _groups(rows: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
 
 
 def check_duplicates(
-    client: EEGDBQueryClient,
+    client: EEGDBQueryClient | EEGDBTCPClient,
     study_ids: Iterable[str] | None = None,
     *,
     mode: str = "both",
     batch_size: int = 8,
 ) -> dict[str, Any]:
-    """Compare studies in the client's database, including across HTTP batches.
+    """Compare studies in the client's database, including across batches.
 
     Omit study_ids to list the current database. Use mode="file" for metadata
     only. Modes "signal" and "both" read the visible signal on the server.
@@ -39,7 +41,8 @@ def check_duplicates(
     if type(batch_size) is not int or not 1 <= batch_size <= 32:
         raise ValueError("batch_size must be an integer from 1 to 32")
     if study_ids is None:
-        study_ids = client.list_studies()["study_ids"] or []
+        studies = client.list_studies()
+        study_ids = [s["study_id"] for s in studies] if isinstance(client, EEGDBTCPClient) else studies["study_ids"] or []
     if isinstance(study_ids, str):
         raise ValueError("pass an iterable of study IDs, not a single string")
     ids = list(study_ids)
@@ -50,9 +53,12 @@ def check_duplicates(
     version = None
     for start in range(0, len(ids), batch_size):
         batch = ids[start:start + batch_size]
-        report = client._request(
-            "POST", "/api/v1/duplicates/check", body={"study_ids": batch, "mode": mode}
-        )
+        if isinstance(client, EEGDBTCPClient):
+            report = metadata(client.duplicates(batch, mode))
+        else:
+            report = client._request(
+                "POST", "/api/v1/duplicates/check", body={"study_ids": batch, "mode": mode}
+            )
         if report["mode"] != mode or [fp["study_id"] for fp in report["fingerprints"]] != batch:
             raise ValueError("duplicate check response differs from the request")
         if version is not None and version != report["fingerprint_version"]:

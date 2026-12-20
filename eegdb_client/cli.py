@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument("--database", default="default", help="Database name (default: default)")
-    parser.add_argument("--http-url", default="", help="HTTPS login endpoint (default: https://HOST:8080)")
+    parser.add_argument("--http-url", default="", help="Optional HTTPS query endpoint (default: https://HOST:8080)")
     parser.add_argument("--username", default="", help="Account username")
     parser.add_argument("--password", default="", help="Account password")
     trust = parser.add_mutually_exclusive_group()

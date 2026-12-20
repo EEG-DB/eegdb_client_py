@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import logging
-import json
 import socket
 import struct
 from typing import Any, Dict, List, Optional, Tuple, Union
-from urllib.request import Request, urlopen
 
 import numpy as np
 
 from ..codec_local import PAYLOAD_VERSION
-from ..tls import https_context, tls_context
+from ..tls import tls_context
 from ..models import DT_INT16, Event
 from ..protocol.v1 import protocol_pb2 as protocol
 from .base import numpy_dtype, sample_array
@@ -72,7 +70,7 @@ class EEGDBTCPClient:
         return self._sock is not None
 
     def connect(self) -> None:
-        """建立 TLS TCP 会话，并在服务端要求时提交会话 token。"""
+        """建立 TLS TCP 会话，按需通过 Protobuf 登录或复用令牌。"""
         logger.info(
             "connecting to EEGDB host=%s port=%s database=%s",
             self.host,
@@ -80,8 +78,6 @@ class EEGDBTCPClient:
             self.database,
         )
         self.close()
-        if not self.access_token and self.username and self.password:
-            self.access_token = self._login()
         context = tls_context(self.host, self.port, self.tls_verify, self.ca_file)
         raw_sock = socket.create_connection((self.host, self.port), timeout=CONNECT_TIMEOUT)
         sock = context.wrap_socket(raw_sock, server_hostname=self.host)
@@ -98,15 +94,17 @@ class EEGDBTCPClient:
                 raise TCPError(0, f"expected handshake_response, got {response.WhichOneof('body')}")
             handshake = response.handshake_response
             if handshake.auth_required:
-                if not self.access_token:
-                    raise TCPError(0, "server requires auth; log in first to obtain an access token")
-                auth = self._exchange(
-                    protocol.Envelope(
-                        auth_request=protocol.AuthRequest(access_token=self.access_token)
-                    )
-                )
+                if self.access_token:
+                    credentials = protocol.AuthRequest(access_token=self.access_token)
+                elif self.username and self.password:
+                    credentials = protocol.AuthRequest(username=self.username, password=self.password)
+                else:
+                    raise TCPError(0, "server requires an access token or username and password")
+                auth = self._exchange(protocol.Envelope(auth_request=credentials))
                 if not auth.HasField("auth_response") or not auth.auth_response.authenticated:
                     raise TCPError(0, "authentication failed")
+                if auth.auth_response.access_token:
+                    self.access_token = auth.auth_response.access_token
             logger.info(
                 "connected to EEGDB host=%s port=%s database=%s auth_required=%s",
                 self.host,
@@ -123,23 +121,6 @@ class EEGDBTCPClient:
             )
             self.close()
             raise
-
-    def _login(self) -> str:
-        if not self.http_url:
-            raise TCPError(0, "http_url is required for username/password login")
-        if not self.http_url.startswith("https://"):
-            raise TCPError(0, "HTTPS is required for username/password login")
-        body = json.dumps({"username": self.username, "password": self.password}).encode("utf-8")
-        url = f"{self.http_url}/api/v1/auth/login"
-        context = https_context(url, self.tls_verify, self.ca_file)
-        try:
-            with urlopen(Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST"), timeout=CONNECT_TIMEOUT, context=context) as response:
-                token = json.loads(response.read().decode("utf-8")).get("access_token", "")
-        except Exception as exc:
-            raise TCPError(0, f"login failed: {exc}") from exc
-        if not isinstance(token, str) or not token:
-            raise TCPError(0, "login response did not contain access_token")
-        return token
 
     def close(self) -> None:
         sock = self._sock
@@ -182,10 +163,7 @@ class EEGDBTCPClient:
                     channels=[self._channel_to_proto(channel) for channel in channels],
                     attributes=self._attrs_to_proto(attrs or {}),
                     source_file=self._source_to_proto(source_file) if source_file else None,
-                    acquisition_metadata_json=(
-                        json.dumps(acquisition_metadata, allow_nan=False).encode()
-                        if acquisition_metadata is not None else b""
-                    ),
+                    acquisition_metadata=_acquisition_to_proto(acquisition_metadata),
                 )
             )
         )
@@ -195,7 +173,7 @@ class EEGDBTCPClient:
         if record_start_unix_us is not None and (
                 not study.HasField("record_start_unix_us") or study.record_start_unix_us != record_start_unix_us):
             raise TCPError(0, "server did not preserve recording start")
-        if acquisition_metadata is not None and not study.acquisition_metadata_json:
+        if acquisition_metadata is not None and not study.HasField("acquisition_metadata"):
             raise TCPError(0, f"server did not preserve acquisition metadata for Study {study.study_id}")
         return study.study_id
 
@@ -258,6 +236,41 @@ class EEGDBTCPClient:
         )
         if not response.HasField("flush_study_response"):
             raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+
+    def person(self, operation: str, **fields) -> protocol.PersonResponse:
+        request = protocol.PersonRequest(operation=operation, **fields)
+        response = self._exchange(protocol.Envelope(person_request=request))
+        if not response.HasField("person_response"):
+            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+        return response.person_response
+
+    def annotation(self, operation: str, **fields) -> protocol.AnnotationResponse:
+        request = protocol.AnnotationRequest(operation=operation, **fields)
+        response = self._exchange(protocol.Envelope(annotation_request=request))
+        if not response.HasField("annotation_response"):
+            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+        return response.annotation_response
+
+    def dataset(self, operation: str, **fields) -> protocol.DatasetResponse:
+        request = protocol.DatasetRequest(operation=operation, **fields)
+        response = self._exchange(protocol.Envelope(dataset_request=request))
+        if not response.HasField("dataset_response"):
+            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+        return response.dataset_response
+
+    def duplicates(self, study_ids: list[str], mode: str = "both") -> protocol.DuplicatesResponse:
+        request = protocol.DuplicatesRequest(study_ids=study_ids, mode=mode)
+        response = self._exchange(protocol.Envelope(duplicates_request=request))
+        if not response.HasField("duplicates_response"):
+            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+        return response.duplicates_response
+
+    def windows(self, windows: list[dict], snapshot_id: str = "") -> protocol.WindowsResponse:
+        request = protocol.WindowsRequest(windows=windows, snapshot_id=snapshot_id)
+        response = self._exchange(protocol.Envelope(windows_request=request))
+        if not response.HasField("windows_response"):
+            raise TCPError(0, f"unexpected response {response.WhichOneof('body')}")
+        return response.windows_response
 
     def list_studies(self) -> List[Dict[str, Any]]:
         response = self._exchange(
@@ -738,8 +751,8 @@ class EEGDBTCPClient:
             "num_samples": value.num_samples,
             "created_at_unix_ms": value.created_at_unix_ms,
             "updated_at_unix_ms": value.updated_at_unix_ms,
-            **({"acquisition_metadata": json.loads(value.acquisition_metadata_json)}
-               if value.acquisition_metadata_json else {}),
+            **({"acquisition_metadata": _acquisition_from_proto(value.acquisition_metadata)}
+               if value.HasField("acquisition_metadata") else {}),
         }
 
 
@@ -783,3 +796,39 @@ def _check_page(batch, study_id, channel_id, data_type, start, count):
     spans = [(span.start_index, span.sample_count) for span in batch.spans]
     if batch.sample_count > count or spans != ([(start, batch.sample_count)] if batch.sample_count else []):
         raise TCPError(0, "sparse or invalid batch, download indexed spans as NPZ")
+
+def _acquisition_to_proto(metadata):
+    if metadata is None:
+        return None
+    fields = dict(metadata)
+    sensors = []
+    for sensor in fields.pop("sensors", []) or []:
+        locations = [protocol.Coordinate(value=v) for v in sensor.get("location") or []]
+        sensors.append(protocol.AcquisitionSensor(**dict(sensor, location=locations)))
+    transform = fields.pop("device_to_head", None)
+    if transform is not None:
+        fields["device_to_head"] = protocol.CoordinateTransform(
+            from_frame=transform["from"], to_frame=transform["to"],
+            matrix=[protocol.TransformRow(values=row) for row in transform["matrix"]],
+        )
+    return protocol.AcquisitionMetadata(sensors=sensors, **fields)
+
+
+def _acquisition_from_proto(m):
+    out = dict(version=m.version, first_sample=m.first_sample, modalities=list(m.modalities))
+    if m.measurement_time:
+        out["measurement_time"] = m.measurement_time
+    if m.sensors:
+        out["sensors"] = [
+            dict(channel_id=s.channel_id, coil_type=s.coil_type, coordinate_frame=s.coordinate_frame,
+                 location=[c.value if c.HasField("value") else None for c in s.location], bad=s.bad)
+            for s in m.sensors
+        ]
+    if m.HasField("device_to_head"):
+        t = m.device_to_head
+        out["device_to_head"] = {"from": t.from_frame, "to": t.to_frame,
+                                 "matrix": [list(row.values) for row in t.matrix]}
+    if m.digitization:
+        out["digitization"] = [dict(kind=p.kind, ident=p.ident, coordinate_frame=p.coordinate_frame,
+                                    position=list(p.position)) for p in m.digitization]
+    return out
