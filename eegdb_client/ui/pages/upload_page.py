@@ -24,11 +24,11 @@ from ...transfer.tasks import Task
 from ..attrs_form import StudyAttrsForm
 
 if TYPE_CHECKING:
-    from ..main_window import MainWindow
+    from ..workspace import DatabaseWorkspace
 
 
 class UploadPage(QWidget):
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: DatabaseWorkspace) -> None:
         super().__init__(window)
         self.setObjectName("uploadPage")
         self._window = window

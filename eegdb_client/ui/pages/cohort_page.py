@@ -90,7 +90,7 @@ class CohortPage(QWidget):
             ("Search", self._search),
             ("Check all", lambda: self._check(True)),
             ("Uncheck all", lambda: self._check(False)),
-            ("Open checked in Browse", self._open),
+            ("Open checked in Studies", self._open),
         ]:
             action = PrimaryPushButton(label) if label == "Search" else PushButton(label)
             action.clicked.connect(fn)

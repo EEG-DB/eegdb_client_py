@@ -28,7 +28,7 @@ from ..quality_dialog import QualityReviewDialog
 from ..workers import Worker
 
 if TYPE_CHECKING:
-    from ..main_window import MainWindow
+    from ..workspace import DatabaseWorkspace
 
 
 class SignalPlot(QWidget):
@@ -96,7 +96,7 @@ class SignalPlot(QWidget):
 
 
 class ReviewPage(QWidget):
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: DatabaseWorkspace) -> None:
         super().__init__(window)
         self.setObjectName("reviewPage")
         self._window = window

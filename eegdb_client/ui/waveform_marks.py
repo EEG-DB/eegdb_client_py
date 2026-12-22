@@ -49,7 +49,7 @@ def origin_us(study):
     return (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
 
 
-def read_marks(client, view):
+def _event_marks(client, view):
     """Event onset times include the study origin. Quality indices use each row's clock."""
     origin = origin_us(view.study)
     stop = view.start + view.duration
@@ -80,6 +80,13 @@ def read_marks(client, view):
                 )
             )
 
+    return marks
+
+
+def _quality_marks(client, view):
+    stop = view.start + view.duration
+    channels = {t.channel.id: t for t in view.raw}
+    marks = []
     # A time-only quality query is ambiguous for a mixed-rate study. Merge
     # overlapping index requests, then project each result only on its own clock.
     requests = []
@@ -103,25 +110,42 @@ def read_marks(client, view):
             start, end = row["start_index"] / rate, row["end_index"] / rate
             if end > view.start and start < stop:
                 marks.append(Mark("Quality", start, end, t.channel.id, row))
+    return marks
+
+
+def read_marks(client, view, *, warnings=None):
+    marks = []
+    for kind, load in (("Events", _event_marks), ("Quality", _quality_marks)):
+        try:
+            marks.extend(load(client, view))
+        except Exception as exc:
+            if warnings is None:
+                raise
+            warnings.append(f"{kind} unavailable: {exc}")
     return sorted(marks, key=lambda m: m.start)
 
 
-def selected_fields(view, selection, kind):
+def selection_times(view, selection):
     if not selection:
         raise ValueError("Click or drag on a channel before adding a mark.")
     ch = next(t.channel for t in view.raw if t.channel.id == selection.channel_id)
     start = math.floor(selection.start * 1e6 / ch.rate + 0.5)
     end = math.floor(selection.end * 1e6 / ch.rate + 0.5)
+    return start, end
+
+
+def selected_fields(view, selection, kind):
+    start, end = selection_times(view, selection)
     if kind == "Quality":
         return dict(
-            channel_id=ch.id,
+            channel_id=selection.channel_id,
             start_index=selection.start,
             end_index=selection.end,
             start_time_us=start,
             end_time_us=end,
         )
     return dict(
-        channel_id=ch.id,
+        channel_id=selection.channel_id,
         onset_us=origin_us(view.study) + start,
         duration_us=0 if selection.end - selection.start == 1 else end - start,
     )

@@ -32,6 +32,7 @@ def tcp_only(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     subprocess.run(command + ["user", "create", "admin", "--password-stdin"], cwd=tmp_path,
                    env=env, input=b"test-password-only\n", check=True)
+    subprocess.run(command + ["database", "create", "research"], cwd=tmp_path, env=env, check=True)
     proc = subprocess.Popen(command + ["serve"], cwd=tmp_path, env=env)
     try:
         for _ in range(200):
@@ -102,3 +103,102 @@ def test_research_without_http(tcp_only):
         with pytest.raises(TCPError):
             client.windows(windows)
         assert client.windows(windows, snapshot.snapshot_id).windows == live.windows
+
+
+def test_catalog_without_http(tcp_only):
+    from eegdb_client.backends import TCPQueries
+
+    port, ca = tcp_only
+    server = EEGDBTCPClient("127.0.0.1", port, username="admin", password="test-password-only", ca_file=ca)
+    assert server.list_databases() == ["default", "research"]
+    assert not server.is_connected and server.access_token
+    with server.for_database("research") as db, server.for_database("default") as other:
+        assert not db.password and not other.password
+        sid = db.create_study("demo", [ChannelDef("C3", 0, 256).to_dict()])
+        db.write_batch(sid, 0, DT_INT16, 0, [1, 2, 3])
+        db.flush_study(sid)
+        assert db.list_databases() == ["default", "research"]
+        assert other.list_studies() == []
+        assert TCPQueries(db).query_channel(sid, 0, idx_start=0, idx_end=3)["samples"] == [1, 2, 3]
+
+
+def test_desktop_catalog_and_revisions(tcp_only, tmp_path, monkeypatch):
+    pytest.importorskip("qfluentwidgets")
+    from PyQt6.QtCore import QSettings
+    from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox
+    from eegdb_client.models import Event
+    from eegdb_client.ui import main_window
+    from eegdb_client.ui.pages import connect_page
+    from eegdb_client.ui.waveform_plot import Selection
+    from eegdb_client.transfer import tasks
+
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / "gui.ini"), QSettings.Format.IniFormat)
+    for module in (main_window, connect_page):
+        monkeypatch.setattr(module, "QSettings", lambda *_: settings)
+    monkeypatch.setattr(tasks, "user_state_path", lambda *a, **k: tmp_path / "history")
+    shell = main_window.MainWindow()
+
+    def idle():
+        end = time.monotonic() + 15
+        app.processEvents()
+        while shell._opening or any(db.is_busy() for db in shell.databases.values()):
+            assert time.monotonic() < end
+            app.processEvents()
+            time.sleep(0.01)
+        app.processEvents()
+
+    try:
+        shell.show()
+        port, ca = tcp_only
+        page = shell.connect_page
+        page.port_spin.setValue(port)
+        page.ca.setText(ca)
+        page.http.setText(f"https://127.0.0.1:{free_port()}")
+        page.username_edit.setText("admin")
+        page.password_edit.setText("test-password-only")
+        page._connect()
+        idle()
+        source = shell.tree.topLevelItem(0)
+        assert source and source.childCount() == 2, page.status_label.text()
+        assert not page.password_edit.text()
+        shell.activate(source.child(1), 0)
+        idle()
+        db = shell.active_database()
+        assert db.client.database == "research"
+        sid = db.client.create_study("demo", [ChannelDef("C3", 7, 256).to_dict()])
+        db.client.write_batch(sid, 7, DT_INT16, 0, list(range(256)))
+        db.client.write_events(sid, [Event(onset=500000, code="go", type="stimulus")])
+        db.client.flush_study(sid)
+        tab = db.show_study(sid, analysis=True)
+        idle()
+        assert tab.wave.view, tab.wave.status.text()
+        assert tab.analysis.channels.text() == "7"
+        assert tab.wave.plot.marks[0].data["code"] == "go", tab.wave.status.text()
+        tab.labels_button.click()
+        idle()
+        panel = tab.research
+        monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("first", True))
+        panel.create()
+        idle()
+        assert panel.current and panel.editor.isEnabled(), panel.status.text()
+        tab.wave.plot.selection = Selection(7, 128, 129)
+        panel.name.setText("stim")
+        panel.add()
+        assert panel.dirty
+        monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Cancel)
+        shell.close_tab(shell.tabs.indexOf(db))
+        assert db.client.is_connected and panel.dirty
+        panel.save_revision()
+        idle()
+        assert panel.current["revision"] == 2, panel.status.text()
+        assert panel.api.get(panel.current["set_id"])["labels"][0]["start_us"] == 500000
+        monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+        panel.publish_revision()
+        idle()
+        assert panel.current["published_at"], panel.status.text()
+    finally:
+        monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard)
+        idle()
+        shell.close()
+        app.processEvents()

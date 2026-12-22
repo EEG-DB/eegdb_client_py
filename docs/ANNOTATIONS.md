@@ -1,6 +1,6 @@
 # 用 Python 保存独立的脑电标注
 
-使用已登录的 `EEGDBQueryClient`，下例的 `client` 和 `study_id` 分别是该客户端和已存在的记录 ID。标注的时间单位为相对录制起点的微秒，采用左闭右开区间，起止相同表示点。省略 `channel_id` 表示整条记录。
+使用已登录的 `EEGDBTCPClient` 或 `EEGDBQueryClient`，下例的 `client` 和 `study_id` 分别是该客户端和已存在的记录 ID。标注的时间单位为相对录制起点的微秒，采用左闭右开区间，起止相同表示点。省略 `channel_id` 表示整条记录。
 
 ```python
 from eegdb_client.annotations import Annotations
@@ -15,7 +15,21 @@ same_version = a.get(set_id, published["revision"])
 history = a.history(set_id)
 ```
 
-`revise` 接收全量标注列表。保留服务端生成的 `label_id` 能追踪同一标注的变化。并发编辑时，基于过期版本保存会抛出 HTTP 409，请重新读取、比较和合并。已发布版本固定，后续新草稿仅本人可见。`get(set_id)` 默认读取最新可见版本。复现实验应显式记录 `set_id` 和已发布的 `revision`。此功能使用 HTTP 服务和账户权限。
+`revise` 接收全量标注列表。保留服务端生成的 `label_id` 能追踪同一标注的变化。并发编辑时，基于过期版本保存会被拒绝（HTTP 409 或 TCP 错误），请重新读取、比较和合并。已发布版本固定，后续新草稿仅本人可见。`get(set_id)` 默认读取最新可见版本。复现实验应显式记录 `set_id` 和已发布的 `revision`。发布和多人协作需要服务端账户权限。
+
+## 本地 Storage
+
+将已打开的 `EEGDBStorageClient` 传给 `Annotations` 即可操作本地标注。工作集包括桌面端尚未保存为快照的修改。读取快照用 `get`，读取工作集用 `working`。
+
+```python
+local = Annotations(storage_client, study_id)
+first = local.create("刺激", [{"label": "S1", "start_us": 0, "end_us": 0}])
+key = first["set_id"]
+rows = local.working(key)
+rows.append({"label": "反应", "start_us": 300_000, "end_us": 450_000})
+second = local.revise(key, first["revision"], rows)
+restored = local.restore(key, second["revision"], first["revision"])
+```
 
 ## 多人盲标
 

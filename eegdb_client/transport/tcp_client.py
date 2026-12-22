@@ -71,6 +71,31 @@ class EEGDBTCPClient:
 
     def connect(self) -> None:
         """建立 TLS TCP 会话，按需通过 Protobuf 登录或复用令牌。"""
+        self._connect(catalog_only=False)
+
+    def for_database(self, name: str) -> EEGDBTCPClient:
+        """Open a separate socket with the same TLS policy and account."""
+        return EEGDBTCPClient(
+            self.host, self.port, database=name, client_name=self.client_name,
+            username=self.username, password="" if self.access_token else self.password,
+            access_token=self.access_token, http_url=self.http_url,
+            tls_verify=self.tls_verify, ca_file=self.ca_file,
+        )
+
+    def list_databases(self) -> list[str]:
+        """Authenticate without opening default or disturbing an existing session."""
+        probe = self.for_database(self.database)
+        probe.database = ""
+        try:
+            names = probe._connect(catalog_only=True)
+            self.access_token = probe.access_token
+            return names
+        finally:
+            if probe._sock is not None:
+                probe._sock.close()
+                probe._sock = None
+
+    def _connect(self, *, catalog_only: bool) -> list[str]:
         logger.info(
             "connecting to EEGDB host=%s port=%s database=%s",
             self.host,
@@ -87,12 +112,13 @@ class EEGDBTCPClient:
         try:
             response = self._exchange(
                 protocol.Envelope(
-                    handshake_request=protocol.HandshakeRequest(client_name=self.client_name)
+                    handshake_request=protocol.HandshakeRequest(client_name=self.client_name, catalog_only=catalog_only)
                 )
             )
             if not response.HasField("handshake_response"):
                 raise TCPError(0, f"expected handshake_response, got {response.WhichOneof('body')}")
             handshake = response.handshake_response
+            names = handshake.databases
             if handshake.auth_required:
                 if self.access_token:
                     credentials = protocol.AuthRequest(access_token=self.access_token)
@@ -103,6 +129,7 @@ class EEGDBTCPClient:
                 auth = self._exchange(protocol.Envelope(auth_request=credentials))
                 if not auth.HasField("auth_response") or not auth.auth_response.authenticated:
                     raise TCPError(0, "authentication failed")
+                names = auth.auth_response.databases
                 if auth.auth_response.access_token:
                     self.access_token = auth.auth_response.access_token
             logger.info(
@@ -112,6 +139,7 @@ class EEGDBTCPClient:
                 self.database,
                 handshake.auth_required,
             )
+            return list(names)
         except Exception:
             logger.exception(
                 "connection failed host=%s port=%s database=%s",

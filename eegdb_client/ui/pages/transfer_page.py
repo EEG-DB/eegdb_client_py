@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import LineEdit, PrimaryPushButton, ProgressBar, PushButton, SubtitleLabel
 
+from ..credentials import remote_credentials
 from ..page_layout import page_layout
 from ...transfer.migrate import migrate_study
 from ...transfer.bids import list_bids, assign_bids, export_bids
@@ -16,20 +17,22 @@ from ..workers import Worker
 
 
 class TransferPage(QWidget):
-    def __init__(self, window):
+    def __init__(self, window, *, export_only=False):
         super().__init__(window)
         self.setObjectName("transferPage")
         self._window = window
         root = page_layout(self)
         root.setContentsMargins(32, 20, 32, 20)
-        root.addWidget(SubtitleLabel("Transfer & export"))
+        root.addWidget(SubtitleLabel("Export" if export_only else "Transfer & export"))
         self.study = LineEdit()
         self.study.textChanged.connect(self._reset_study)
         self.study.setPlaceholderText("Source Study ID on the current connection")
         root.addWidget(self.study)
         self.tabs = QTabWidget()
         root.addWidget(self.tabs)
-        self._migration_tab()
+        self.manifest = None
+        if not export_only:
+            self._migration_tab()
         self._selection_tab()
         self._bids_tab()
         self.progress = ProgressBar()
@@ -98,7 +101,9 @@ class TransferPage(QWidget):
         return line
 
     def _reset_study(self):
-        for field in (self.channel_ids, self.left, self.right, self.filename, self.manifest):
+        if self.manifest is not None:
+            self.manifest.clear()
+        for field in (self.channel_ids, self.left, self.right, self.filename):
             field.clear()
         self.output.clear()
         self.progress.setValue(0)
@@ -121,7 +126,9 @@ class TransferPage(QWidget):
             self.left.clear()
             self.right.clear()
             self.filename.clear()
-            self.manifest.clear()
+            if self.manifest is not None:
+                self.manifest.clear()
+                self.password.clear()
             self.bids_table.setRowCount(0)
             for field in self.entities.values():
                 field.clear()
@@ -129,7 +136,6 @@ class TransferPage(QWidget):
             self.line_frequency.setCurrentIndex(0)
             self.dataset_path.clear()
             self.output.clear()
-            self.password.clear()
             self.progress.setValue(0)
 
     def set_busy(self, busy):
@@ -152,8 +158,9 @@ class TransferPage(QWidget):
                 host = self.host.text().strip()
                 if not host:
                     raise ValueError("Enter the target server host")
+                username, password = remote_credentials(self.username.text(), self.password.text())
                 destination = EEGDBTCPClient(host, int(self.port.text()), database=self.database.text(),
-                                             username=self.username.text(), password=self.password.text(),
+                                             username=username, password=password,
                                              ca_file=self.ca.text().strip() or None,
                                              http_url=self.url.text().strip() or default_https_url(host))
         except ValueError as exc:

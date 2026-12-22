@@ -50,6 +50,8 @@ class TransferThread(QThread):
 
 
 class TaskPage(QWidget):
+    studies_changed = pyqtSignal()
+
     def __init__(self, window):
         super().__init__(window)
         self.setObjectName("taskPage")
@@ -213,6 +215,8 @@ class TaskPage(QWidget):
         task = worker.task
         self.active.pop(task.uid)
         self._state(task, worker.outcome, worker.message)
+        if worker.outcome == "Done" and task.operation == "Upload":
+            self.studies_changed.emit()
         worker.deleteLater()
         self._schedule()
 

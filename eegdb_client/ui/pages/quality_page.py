@@ -13,16 +13,20 @@ from ..workers import Worker
 
 
 class QualityPage(QWidget):
-    def __init__(self, window):
+    def __init__(self, window, study_id=None):
         super().__init__(window)
         self.setObjectName("qualityPage")
         self.host = window
+        self.study_id = study_id
         self.rows = []
         root = page_layout(self)
         root.addWidget(SubtitleLabel("Quality · channel × time"))
         top = QHBoxLayout()
         self.study = LineEdit()
-        self.study.setPlaceholderText("Study ID or select in Browse")
+        self.study.setPlaceholderText("Study ID or select in Studies")
+        if study_id:
+            self.study.setText(study_id)
+            self.study.setReadOnly(True)
         top.addWidget(self.study)
         self.duration = QSpinBox()
         self.duration.setRange(1, 3600)
@@ -45,7 +49,7 @@ class QualityPage(QWidget):
         actions = QHBoxLayout()
         for name, fn in [("Report selected studies", partial(self.report, False)),
                          ("Scan INT16 + report", partial(self.report, True)), ("Save CSV", self.save)]:
-            button = PushButton(name)
+            button = PushButton("Report this study" if study_id and name.startswith("Report") else name)
             button.clicked.connect(lambda _, f=fn: f())
             actions.addWidget(button)
         root.addLayout(actions)
@@ -53,7 +57,9 @@ class QualityPage(QWidget):
         self.summary.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.summary.cellDoubleClicked.connect(self._show_study)
         root.addWidget(self.summary, 1)
-        self.status = BodyLabel("Double-click a score to open waveforms. Batch actions use the Browse selection.")
+        self.status = BodyLabel("Double-click a score to open waveforms. Batch actions use the Studies selection.")
+        if study_id:
+            self.status.setText("Double-click a score to inspect the corresponding waveform.")
         root.addWidget(self.status)
 
     def set_connected(self, connected):
@@ -78,12 +84,12 @@ class QualityPage(QWidget):
         self.host.start_worker(worker)
 
     def report(self, scan):
-        studies = self.host.browse_page._selected_studies()
+        studies = [] if self.study_id else self.host.browse_page._selected_studies()
         ids = [s["study_id"] for s in studies]
         if not ids and self.study.text().strip():
             ids = [self.study.text().strip()]
         if not ids:
-            self.status.setText("Select studies in Browse first.")
+            self.status.setText("Select studies in Studies first.")
             return
         if scan and QMessageBox.question(self, "Update quality annotations",
                 f"Replace automatic detector results for {len(ids)} studies, starting with {ids[0]}? "
@@ -116,7 +122,7 @@ class QualityPage(QWidget):
     def load_map(self):
         sid = self.study.text().strip() or self.host.selected_study_id()
         if not sid:
-            self.status.setText("Choose one study in Browse or enter a Study ID.")
+            self.status.setText("Choose one study in Studies or enter a Study ID.")
             return
         self.study.setText(sid)
         client = self.host.require_client()

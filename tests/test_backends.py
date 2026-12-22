@@ -35,13 +35,19 @@ def test_local_signal_and_quality(tmp_path):
         assert reopened.get_study(sid)["name"] == "gaps"
 
 
-def test_profile_without_credentials(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def desktop_app():
     pytest.importorskip("qfluentwidgets")
-    from PyQt6.QtWidgets import QApplication, QWidget
+    from PyQt6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_profile_without_credentials(tmp_path, monkeypatch, desktop_app):
+    pytest.importorskip("qfluentwidgets")
+    from PyQt6.QtWidgets import QWidget
     from PyQt6.QtCore import QSettings
     from eegdb_client.ui.pages import connect_page
 
-    app = QApplication.instance() or QApplication([])
     settings = QSettings(str(tmp_path / "test.ini"), QSettings.Format.IniFormat)
     monkeypatch.setattr(connect_page, "QSettings", lambda *_: settings)
 
@@ -67,4 +73,52 @@ def test_profile_without_credentials(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         page._build_client()
     win.close()
-    app.processEvents()
+    desktop_app.processEvents()
+
+
+def test_remote_credentials_checked_before_worker(tmp_path, monkeypatch, desktop_app):
+    pytest.importorskip("qfluentwidgets")
+    from unittest.mock import Mock
+    from PyQt6.QtCore import QSettings
+    from PyQt6.QtWidgets import QWidget
+    from eegdb_client.ui.pages import connect_page, transfer_page
+
+    settings = QSettings(str(tmp_path / "connect.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(connect_page, "QSettings", lambda *_: settings)
+    window = QWidget()
+    window.is_connected = window.is_busy = lambda: False
+    window.set_busy = Mock()
+    window.start_worker = Mock()
+    window.require_client = Mock(return_value=object())
+    page = connect_page.ConnectPage(window)
+    target = transfer_page.TransferPage(window)
+    target.backend.setCurrentIndex(1)
+    target.host.setText("localhost")
+    target.study.setText("record")
+    target.manifest.setText(str(tmp_path / "manifest.json"))
+    target._start = Mock()
+    error = Mock()
+    monkeypatch.setattr(connect_page.InfoBar, "error", error)
+    dial = Mock()
+    monkeypatch.setattr("socket.create_connection", dial)
+    for username, password, field in [
+        ("", "", "username"), ("  ", "secret", "username"),
+        ("user", "", "password"), ("user", "   ", "password"),
+    ]:
+        page.username_edit.setText(username)
+        page.password_edit.setText(password)
+        page._connect()
+        assert field in error.call_args.kwargs["content"]
+        target.username.setText(username)
+        target.password.setText(password)
+        target._copy()
+        assert field in target.output.toPlainText()
+    window.start_worker.assert_not_called()
+    target._start.assert_not_called()
+    dial.assert_not_called()
+    page.username_edit.setText(" user ")
+    page.password_edit.setText(" secret ")
+    client = page._build_client()
+    assert (client.username, client.password) == ("user", " secret ")
+    window.close()
+    desktop_app.processEvents()

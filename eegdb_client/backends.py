@@ -44,15 +44,11 @@ def _physical(ch, values):
     return a + (values.astype(np.float64) - lo) * ((b - a) / (hi - lo))
 
 
-class LocalQueries:
+class SignalQueries:
     """Read only requested spans and reject results crossing a logical write."""
 
     def __init__(self, client):
         self.client = client
-
-    @property
-    def storage(self):
-        return self.client._store()
 
     def get_study(self, study_id):
         return self.client.get_study(study_id)
@@ -85,7 +81,7 @@ class LocalQueries:
                     n = min(65536, hi - offset)
                     pos, values = self.client.read_batch(study_id, cid, kind, offset, n)
                     if pos != offset or len(values) != n:
-                        raise RuntimeError("incomplete local read")
+                        raise RuntimeError("incomplete sample read")
                     parts.append(values)
             data = np.concatenate(parts) if parts else np.empty(0)
             label = {1: "int16", 2: "int24", 3: "float32", 4: "float64", 5: "int64"}[kind]
@@ -113,6 +109,33 @@ class LocalQueries:
 
     def query_channel(self, study_id, channel_id, **kwargs):
         return self.query_channels(study_id, [channel_id], **kwargs)["channels"][0]
+
+
+
+class TCPQueries(SignalQueries):
+    """Read signals and acquisition events over the selected TCP session."""
+
+    def __init__(self, client):
+        super().__init__(client)
+        self.http = query_for(client)
+
+    def __getattr__(self, name):
+        # Quality and maintenance still use the optional HTTPS service.
+        return getattr(self.http, name)
+
+    def query_events(self, study_id, *, event_type="", code="", trial_id="", source="",
+                     start=None, end=None, channel=None):
+        params = dict(type=event_type, code_prefix=code, trial_id=trial_id, source=source,
+                      start_us=start, end_us=end, channel_id=channel)
+        rows = self.client.read_events(study_id, {k: v for k, v in params.items()
+                                                 if v not in ("", None)})
+        return {"study_id": study_id, "count": len(rows), "events": [row.to_dict() for row in rows]}
+
+
+class LocalQueries(SignalQueries):
+    @property
+    def storage(self):
+        return self.client._store()
 
     def query_events(self, study_id, *, event_type="", code="", trial_id="", source="",
                      start=None, end=None, channel=None):

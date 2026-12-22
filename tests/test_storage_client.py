@@ -41,10 +41,10 @@ class FakeStorage:
     def delete_study(self, study_id):
         self.study = None
 
-    def write_int16(self, study_id, channel_id, start_index, values):
-        self.samples = list(values)
+    def write_array(self, name, study_id, channel_id, start_index, values):
+        self.samples = values.copy()
 
-    def read_int16(self, study_id, channel_id, start_index, end_index):
+    def read_array(self, name, study_id, channel_id, start_index, end_index):
         return self.samples[start_index:end_index]
 
     def append_events(self, study_id, events):

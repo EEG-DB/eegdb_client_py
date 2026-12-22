@@ -34,6 +34,7 @@ class WaveformPlot(QWidget):
         self.selection: Selection | None = None
         self.gain = 1.0
         self.marks = []
+        self.research = []
         self.highlight = -1
         self._anchor = None
         self._cursor = None
@@ -250,17 +251,21 @@ class WaveformPlot(QWidget):
         area = self.area()
         rows = {t.channel.id: self._row(i) for i, t in enumerate(self.traces)}
         colors = {"info": "#4eabc0", "warning": "#dd9220", "bad": "#da563b", "unusable": "#af3f89"}
-        for index, mark in enumerate(self.marks):
+        for index, mark in enumerate(self.marks + self.research):
+            if mark.channel_id is not None and mark.channel_id not in rows:
+                continue
+            if mark.end < self.view.start or mark.start >= self.view.start + self.view.duration:
+                continue
             row = rows.get(mark.channel_id, area)
             x = max(row.left(), self._x(mark.start))
             right = min(row.right(), self._x(mark.end))
             active = index == self.highlight
-            if mark.kind == "Event":
-                color = QColor("#16a286")
+            if mark.kind in ("Event", "Research"):
+                color = QColor("#7750d7" if mark.kind == "Research" else "#16a286")
                 if x > label_right:
                     p.setPen(color)
                     text = p.fontMetrics().elidedText(
-                        str(mark.data["code"]), Qt.TextElideMode.ElideRight, 100
+                        str(mark.data.get("code") or mark.data.get("label", "")), Qt.TextElideMode.ElideRight, 100
                     )
                     p.drawText(QPointF(x, 18), text)
                     label_right = x + p.fontMetrics().horizontalAdvance(text) + 10

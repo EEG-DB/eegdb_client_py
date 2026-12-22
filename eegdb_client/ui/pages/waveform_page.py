@@ -1,11 +1,11 @@
-"""Desktop waveform browser for HTTP and embedded query backends."""
+"""Desktop waveform browser for server and embedded query backends."""
 
 from __future__ import annotations
 
 from fractions import Fraction
 from math import ceil, floor
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -35,7 +35,7 @@ def _seconds(value):
     box.setRange(0, 1e10)
     box.setValue(value)
     box.setSuffix(" s")
-    box.setFixedWidth(140)
+    box.setFixedWidth(116)
     box.setMinimumHeight(30)
     return box
 
@@ -125,7 +125,9 @@ class MarkWindowDialog(QDialog):
 
 
 class WaveformPage(QWidget):
-    def __init__(self, window):
+    view_loaded = pyqtSignal()
+
+    def __init__(self, window, *, bound=False):
         super().__init__(window)
         self.setObjectName("waveformPage")
         self._window = window
@@ -134,16 +136,20 @@ class WaveformPage(QWidget):
         self._chosen = None
         self.view = None
         root = page_layout(self)
-        root.setContentsMargins(24, 20, 24, 16)
-        header = QHBoxLayout()
-        header.addWidget(SubtitleLabel("Waveforms"))
-        self.study_edit = LineEdit()
-        self.study_edit.setPlaceholderText("Study ID")
-        self.study_edit.returnPressed.connect(self._open)
-        header.addWidget(self.study_edit, 1)
-        _button(header, "Use selected", self._selected)
-        _button(header, "Open", self._open, True)
-        root.addLayout(header)
+        root.setContentsMargins(14, 12, 14, 8)
+        self.study_edit = LineEdit(self)
+        if bound:
+            self.study_edit.setReadOnly(True)
+            self.study_edit.hide()
+        else:
+            header = QHBoxLayout()
+            header.addWidget(SubtitleLabel("Waveforms"))
+            self.study_edit.setPlaceholderText("Study ID")
+            self.study_edit.returnPressed.connect(self._open)
+            header.addWidget(self.study_edit, 1)
+            _button(header, "Use selected", self._selected)
+            _button(header, "Open", self._open, True)
+            root.addLayout(header)
 
         nav = QHBoxLayout()
         self.start = _seconds(0)
@@ -153,10 +159,10 @@ class WaveformPage(QWidget):
             nav.addWidget(BodyLabel(name))
             nav.addWidget(box)
         _button(nav, "Go", self._go)
-        _button(nav, "Previous", lambda: self._step(-1))
+        _button(nav, "Prev", lambda: self._step(-1))
         _button(nav, "Next", lambda: self._step(1))
-        _button(nav, "Zoom +", lambda: self._zoom(0.5))
-        _button(nav, "Zoom −", lambda: self._zoom(2))
+        _button(nav, "+", lambda: self._zoom(0.5))
+        _button(nav, "−", lambda: self._zoom(2))
         nav.addStretch()
         root.addLayout(nav)
 
@@ -218,11 +224,15 @@ class WaveformPage(QWidget):
         )
         self.mark_list.activated.connect(self._highlight)
         marks.addWidget(self.mark_list, 1)
+        if bound:
+            root.addLayout(marks)
+            marks = QHBoxLayout()
         _button(marks, "Select window…", self._select_mark)
         _button(marks, "Edit", self._edit)
         _button(marks, "Delete", lambda: self._edit(delete=True))
         _button(marks, "Refresh", self._refresh_marks)
         _button(marks, "Export selection", self._export)
+        marks.addStretch()
         root.addLayout(marks)
         self.status = BodyLabel("")
         self.status.setWordWrap(True)
@@ -255,7 +265,7 @@ class WaveformPage(QWidget):
 
     def open_study(self, study_id: str, channel_id=None, start_index=None, end_index=None):
         if not study_id:
-            self.status.setText("Enter a Study ID or choose a study in Browse.")
+            self.status.setText("Enter a Study ID or choose a study in Studies.")
             return
         if self._loading:
             return
@@ -303,16 +313,14 @@ class WaveformPage(QWidget):
 
         def load():
             view = read_window(client, study_id, count=count, **options)
-            try:
-                return view, read_marks(client, view), ""
-            except Exception as exc:
-                return view, [], f"Annotations unavailable: {exc}"
+            return view, *self._read_overlays(client, view)
 
         def display(result):
             view, marks, error = result
             if view.study_id != self.study_edit.text().strip():
                 return
             self._display(view)
+            self.view_loaded.emit()
             self._set_marks(marks)
             if error:
                 self.status.setText(error)
@@ -518,11 +526,21 @@ class WaveformPage(QWidget):
         if index:
             self.cursor_text.setText(self.plot.marks[index - 1].label)
 
+    @staticmethod
+    def _read_overlays(query, view):
+        warnings = []
+        marks = read_marks(query, view, warnings=warnings)
+        return marks, " · ".join(warnings)
+
     def _refresh_marks(self):
         if self.view:
             query = self._window.query_client()
             view = self.view
-            self._run(lambda: read_marks(query, view), self._set_marks)
+            def refresh(result):
+                marks, warning = result
+                self._set_marks(marks)
+                self.status.setText(warning or "Marks refreshed.")
+            self._run(lambda: self._read_overlays(query, view), refresh)
 
     def _edit(self, kind=None, delete=False):
         view = self.view
@@ -568,10 +586,8 @@ class WaveformPage(QWidget):
 
         def save():
             save_mark(query, transfer, view.study_id, kind, original, value)
-            try:
-                return read_marks(query, view), ""
-            except Exception as exc:
-                return [], f"Saved. Could not refresh annotations: {exc}"
+            marks, warning = self._read_overlays(query, view)
+            return marks, f"Saved. {warning}" if warning else ""
 
         def saved(result):
             marks, error = result

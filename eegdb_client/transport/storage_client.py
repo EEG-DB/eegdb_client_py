@@ -188,17 +188,9 @@ class EEGDBStorageClient:
         start_index: int,
         data: Union[np.ndarray, List[Any]],
     ) -> None:
-        method = {
-            0x01: "write_int16",
-            0x02: "write_int24",
-            0x03: "write_float32",
-            0x04: "write_float64",
-            0x05: "write_int64",
-        }.get(data_type)
-        if method is None:
-            raise ValueError(f"unsupported EEGDB data type: {data_type}")
-        values = sample_array(data_type, data).tolist()
-        getattr(self._store(), method)(study_id, channel_id, start_index, values)
+        name = "int24" if data_type == 2 else numpy_dtype(data_type).name
+        values = sample_array(data_type, data)
+        self._store().write_array(name, study_id, channel_id, start_index, values)
 
     def read_batch(
         self,
@@ -210,19 +202,10 @@ class EEGDBStorageClient:
     ) -> tuple[int, np.ndarray]:
         if sample_count <= 0:
             raise ValueError("sample_count must be positive")
-        method = {
-            0x01: "read_int16",
-            0x02: "read_int24",
-            0x03: "read_float32",
-            0x04: "read_float64",
-            0x05: "read_int64",
-        }.get(data_type)
-        if method is None:
-            raise ValueError(f"unsupported EEGDB data type: {data_type}")
-        values = getattr(self._store(), method)(
-            study_id, channel_id, start_index, start_index + sample_count
+        name = "int24" if data_type == 2 else numpy_dtype(data_type).name
+        return start_index, self._store().read_array(
+            name, study_id, channel_id, start_index, start_index + sample_count
         )
-        return start_index, np.asarray(values, dtype=numpy_dtype(data_type))
 
     def read_compressed_batch(self, *_: Any, **__: Any):
         raise ValueError("compressed transfer is only available with the TCP backend")

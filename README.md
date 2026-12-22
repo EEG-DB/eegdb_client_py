@@ -9,7 +9,7 @@ Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegd
 | 模式 / Mode | CLI | 桌面端 / Desktop | Python SDK |
 | --- | --- | --- | --- |
 | TCP（默认 / default） | `--backend tcp --host localhost --port 8081` | Remote server | `EEGDBTCPClient` |
-| [本地嵌入式存储 / Embedded storage](#embedded-local-storage) | `--backend local --storage-path ./recording-db` | Local directory | `EEGDBStorageClient` |
+| [本地嵌入式存储 / Embedded storage](#embedded-local-storage) | `--backend local --storage-path ./recording-db` | Local folder / Single local database | `EEGDBStorageClient` |
 
 两种模式都由客户端解析 EDF/BDF，分批写入样本和事件。TCP 模式连接运行中的服务端。本地模式需要安装 `eegdb-storage`，可离线使用，数据库目录由当前进程独占。默认上传检查点按文件和目标分别保存。
 
@@ -30,7 +30,7 @@ with client:
 
 ## 科研数据接口 / Research data APIs
 
-以下接口共用一个指向远程数据库的 `EEGDBQueryClient`，按当前账号的权限访问。
+以下接口可使用远程数据库的 `EEGDBQueryClient` 或 `EEGDBTCPClient`，按当前账号的权限访问。科研标注也可保存在本地 Storage。
 
 | Python 接口 | 功能 |
 | --- | --- |
@@ -40,7 +40,7 @@ with client:
 | [read_windows、WindowDataset](docs/windows.md) | 从当前库或冻结版本读取窗口、有效样本掩码和标签 |
 | [TorchWindowDataset、collate_windows](docs/windows.md#可选-pytorch-接口) | 按需生成 PyTorch DataLoader 批次，安装 `.[torch]` 启用 |
 
-Use the remote HTTP query client for these APIs. NumPy access works without PyTorch. The optional adapter supplies data to your own training code.
+Research APIs support authenticated TCP and HTTPS. Local Storage supports annotation sets and revisions. NumPy access works without PyTorch. The optional adapter supplies data to your own training code.
 
 <a id="install-from-source"></a>
 
@@ -88,13 +88,9 @@ After installing the `gui` extra, start the desktop client with this command.
 eegdb-client-gui
 ```
 
-在 **Connect** 打开本地数据库目录或连接远程服务器。远程连接使用 TLS TCP 和 Protobuf 登录。可保存连接配置，密码不会保存。
+在 **EEGDB Studio** 点 **Local folder** 选择一个根目录，或点 **Connect server** 登录，留空 **Database** 以列出可读数据库。双击左侧数据库进入 **Studies**，双击记录打开波形。多个数据库和 Study 可以同时打开。通过 **Annotations** 编辑科研标注，**Analysis** 分析选区，**Quality** 评定质量。导入、导出和批量质控位于数据库页。
 
-从 **Browse** 选择记录，查看波形、标注事件、批量质控或分析频谱和 ERP。用 **Transfer** 在数据库之间复制记录、导出选区或整理 BIDS EEG 数据集。
-
-Use **Connect** to open a local database directory or connect to a remote server. When authentication is enabled, the client signs in using Protobuf over TLS TCP. Saved profiles omit passwords.
-
-Select studies in **Browse** to inspect waveforms, annotate events, run batch quality checks, or analyze spectra and ERPs. Use **Transfer** to copy studies between databases, export a selection, or prepare a BIDS EEG dataset.
+In **EEGDB Studio**, select a **Local folder** or **Connect server**. Leave **Database** blank to discover readable databases on a server supporting the catalog handshake. Double-click a database in Explorer, then a study in **Studies**. Each study has its own waveform, annotation, analysis and quality views. Saved profiles omit passwords. Remote quality tools require HTTPS.
 
 <a id="cli"></a>
 
