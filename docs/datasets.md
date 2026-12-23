@@ -1,6 +1,6 @@
 # 受试者登记和数据集发布
 
-使用已连接的 `EEGDBQueryClient`。人员管理调用需要已登录的全局管理员。身份关联使用来源系统已核验的稳定编号。
+使用已连接的 `EEGDBQueryClient`。人员登记、合并、解绑和历史管理需要已登录的全局管理员。只读归属查询可供数据库读写用户使用，返回数据库范围匿名 ID。身份关联使用来源系统已核验的稳定编号。
 
 ```python
 from eegdb_client.people import PersonRegistry

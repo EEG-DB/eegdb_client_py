@@ -1,5 +1,6 @@
 # eegdb_client_py
 
+The current architecture keeps Storage as the complete local repository. Server connections add account and permission enforcement. Studio uploads manage `importing`, `ready` and `failed` states, and Storage freezes only ready Studies. The legacy Python upload pipeline does not manage these lifecycle transitions. Annotation revisions are tied to a signal revision. Blind review tasks and published consensus are available through the research API.
 面向 [EEGDB](https://github.com/eegdb/eeg-db) 的 Python 命令行、桌面和 Notebook 客户端。支持 EEG 与 MEG（FIF）数据，上传 EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF，下载 EDF/BDF/FIF/NPZ，以及查询事件、Epoch 和质量信息。
 
 Python CLI, desktop GUI, and notebook client for [EEGDB](https://github.com/eegdb/eeg-db). Supports EEG and MEG (FIF) data. Upload EDF/BDF/FIF/Curry/BrainVision/EEGLAB/XDF, download EDF/BDF/FIF/NPZ, and query events, epochs, and quality.
@@ -298,9 +299,9 @@ TLS TCP on port 8081 is the default. The client sends credentials using Protobuf
 
 ### 科研数据 / Research data
 
-`PersonRegistry`、`Annotations`、`Datasets`、`check_duplicates` 和 `read_windows` 均可使用已连接的 `EEGDBTCPClient`。直接调用下列方法可取得 Protobuf 响应。以下示例中的 `study_id` 和 `other_id` 表示两条记录。人员操作要求管理员权限。
+`PersonRegistry`、`Annotations`、`Datasets`、`check_duplicates` 和 `read_windows` 均可使用已连接的 `EEGDBTCPClient`。直接调用下列方法可取得 Protobuf 响应。以下示例中的 `study_id` 和 `other_id` 表示两条记录。人员登记、合并、解绑和历史操作要求管理员权限，`LOOKUP` 可供读写用户读取匿名化归属。
 
-A connected `EEGDBTCPClient` returns typed Protobuf responses. The example uses two existing studies. Person operations require an administrator.
+A connected `EEGDBTCPClient` returns typed Protobuf responses. The example uses two existing studies. Lookup is available to read and write accounts as a database-scoped pseudonym. Identity mutations and history require an administrator.
 
 ```python
 person = client.person("LOOKUP", study_id=study_id)
